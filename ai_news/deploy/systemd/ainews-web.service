@@ -1,0 +1,39 @@
+[Unit]
+Description=ai_news FastAPI web service
+After=network.target
+# Email an alert if the web service enters a failed state (e.g. a crash-loop
+# that exhausts the restart limit despite Restart=always).
+OnFailure=ainews-alert@%n.service
+
+[Service]
+Type=simple
+User=ainews
+Group=ainews
+WorkingDirectory=/home/ainews/mono/ai_news
+# No EnvironmentFile= in any ainews unit: PID 1 reads it as root, and .env
+# is ainews's to replace (a link to a root-only file would land in this
+# process's environment). ai_news/config.py's load_dotenv() reads .env as
+# ainews instead.
+Environment="PATH=/home/ainews/mono/ai_news/.venv/bin"
+# SINGLE WORKER on purpose — the in-process rate limiter (server/routes.py) and
+# the ops-panel RunManager (server/admin.py) hold per-process state. Do NOT add
+# uvicorn --workers / gunicorn -w N without first moving that state to a shared
+# store, or both will silently break (N× the rate limit; concurrent runs).
+ExecStart=/home/ainews/mono/ai_news/.venv/bin/python -m server.main
+Restart=always
+RestartSec=5
+
+# Logging → journald (use: journalctl -u ainews-web -f)
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ainews-web
+
+# Security hardening (app reads code/venv from /home, writes nothing to disk —
+# Postgres + journald — so these are safe).
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

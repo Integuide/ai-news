@@ -1,0 +1,19 @@
+[Unit]
+# Templated OnFailure handler: emails an alert when the referencing unit fails.
+# Not enabled directly — referenced as `OnFailure=ainews-alert@%n.service` by
+# ainews-daily.service / ainews-web.service. The instance (%i) is the failed
+# unit name, which notify_failure.py reads back to tail its journal.
+Description=Email an alert when %i fails
+
+[Service]
+Type=oneshot
+User=ainews
+Group=ainews
+WorkingDirectory=/home/ainews/mono/ai_news
+ExecStart=/home/ainews/mono/ai_news/.venv/bin/python scripts/notify_failure.py %i
+
+# Match the other units' hardening.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=full

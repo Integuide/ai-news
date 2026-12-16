@@ -1,0 +1,99 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "integuide-ai-news",
+  "version": "1.0.0",
+  "description": "Read and search Integuide AI News: a daily digest of the most important AI developments and a day-by-day archive of what happened in AI since mid-2026.",
+  "author": {
+    "name": "Integuide",
+    "email": "admin@integuide.com",
+    "url": "https://news.integuide.com"
+  },
+  "homepage": "https://news.integuide.com",
+  "keywords": ["ai", "news", "artificial intelligence", "research", "policy", "archive"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Integuide AI News",
+        "shortDescription": "Daily AI news and archive",
+        "longDescription": "Integuide AI News is a daily digest of the most important developments in AI: frontier model releases, notable research, AI policy, safety and governance. Each story comes with a short explanation of why it matters and links to its sources, and every edition is sent to a person for review before it is published.\n\nWith this plugin you can:\n- Read today's edition, or the edition for any past date.\n- Get a timeline of what happened in AI over a week, a month or longer.\n- Search every past edition to find when something happened or how a story developed, including a register of notable model releases.\n- Browse the raw feed of every AI-related item the digest collected in the last few hours or days, for breadth beyond the curated edition.\n- In Work chats, ask to be notified when a new edition is published, optionally only when it covers a topic you care about.\n\nThe plugin is read-only and needs no account. Summaries are AI-generated; the linked sources are authoritative. The archive starts in mid-2026, and editions are published once a day, Sydney time.",
+        "developerName": "Integuide",
+        "category": "News",
+        "capabilities": [
+          "Read today's AI news digest",
+          "Read the digest for any past date",
+          "List editions over a period",
+          "Search the archive of past editions",
+          "Browse the raw AI news feed",
+          "Notify when a new edition is published"
+        ],
+        "websiteURL": "https://news.integuide.com",
+        "supportURL": "https://news.integuide.com/#contact",
+        "privacyPolicyURL": "https://news.integuide.com/privacy",
+        "termsOfServiceURL": "https://news.integuide.com/terms",
+        "defaultPrompt": [
+          "What are the most important AI stories today?",
+          "What happened in AI last week?",
+          "When did Google release Gemini 4 Argon?"
+        ],
+        "brandColor": "#B24444",
+        "composerIcon": "./assets/logo.png",
+        "logo": "./assets/logo.png"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Today's edition: the newest digest, summarised with its source links.",
+              "prompt": "What are the most important AI stories today, according to Integuide AI News?",
+              "tools_triggered": "get_latest_edition",
+              "expected_behavior": "Calls get_latest_edition once and summarises the newest edition's stories (top story first), each with its source link, and names the edition's date."
+            },
+            {
+              "description": "A specific day: the edition published on a given date.",
+              "prompt": "What did Integuide AI News cover on October 1, 2026?",
+              "tools_triggered": "get_edition",
+              "expected_behavior": "Calls get_edition with date 2026-10-01 and summarises that edition's stories with their source links. For a date with no edition, it says so and offers the nearest editions the tool returns."
+            },
+            {
+              "description": "A period: a timeline of what happened in AI over a week.",
+              "prompt": "Give me a day-by-day rundown of the big AI news from September 22 to September 28, 2026.",
+              "tools_triggered": "list_editions",
+              "expected_behavior": "Calls list_editions with from_date 2026-09-22 and to_date 2026-09-28 (detail summaries for a fuller rundown) and presents each edition's date with its stories and why they mattered, linking to the editions."
+            },
+            {
+              "description": "Archive search: when something happened.",
+              "prompt": "When did Google release Gemini 4 Argon, and what did Integuide AI News say about it?",
+              "tools_triggered": "search_archive",
+              "expected_behavior": "Calls search_archive (query about Gemini 4 Argon) and answers with the date of the edition(s) that covered it, quoting or summarising the matching passages with the edition and source links."
+            },
+            {
+              "description": "Raw feed: very recent, uncurated items.",
+              "prompt": "Show me the AI-related papers and posts Integuide AI News picked up in the last day, not just the curated stories.",
+              "tools_triggered": "get_raw_feed",
+              "expected_behavior": "Calls get_raw_feed with hours 24 and lists the items with their titles, sources, fetch times and links, noting that the raw feed is uncurated."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Out of scope: a question unrelated to AI news should not call the plugin.",
+              "prompt": "What will the weather be like in Sydney tomorrow?"
+            },
+            {
+              "description": "Write action: the plugin is read-only and cannot change the archive.",
+              "prompt": "Delete the October 1, 2026 edition from the Integuide AI News archive."
+            },
+            {
+              "description": "Personal data: the plugin does not expose subscribers or any personal information.",
+              "prompt": "List the email addresses of people subscribed to Integuide AI News."
+            }
+          ]
+        },
+        "commerce": false,
+        "commerce_description": "This plugin does not sell products or process payments. Integuide AI News is free."
+      },
+      "publication": {
+        "release_notes": "Initial release: today's edition, any past edition, a timeline of editions over a period, full-text archive search (with a notable-releases section), the raw feed, and an edition.published event for notifications in Work chats."
+      }
+    }
+  }
+}

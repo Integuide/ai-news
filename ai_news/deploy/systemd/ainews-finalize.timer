@@ -1,0 +1,32 @@
+[Unit]
+Description=Confirm the ai_news digest is out (10:00 Sydney — daily heartbeat)
+
+[Timer]
+# 10:00 Australia/Sydney, DST-aware — the day's "is the edition out?" check
+# and the guaranteed daily heartbeat ping. The deadline is reply-aware
+# (pipeline/review._review_deadline): a recorded reply accelerates the
+# deadline to reply + REVIEW_REPLY_GRACE_MINUTES, and a silent morning holds
+# until REVIEW_NO_REPLY_DEADLINE_LOCAL_TIME=09:30 — either way a catch-up tick
+# (ainews-finalize-catchup.timer, every minute to 09:59) does the send, so by
+# now the digest is normally SENT and this firing just confirms the day
+# (heartbeat success). Until 2026-09-29 this firing WAS the no-reply send
+# (floor 10:00 too); the floor moved to 09:00 and this stayed at 10:00, since
+# a 09:00 check would fail-ping every slow morning whose preview lands after
+# 08:00 (email + 60-min window > 09:00). It must never fire before the
+# no-reply floor, or every silent morning pings a miss. The floor moved to
+# 09:30 on 2026-11-22 and this stayed put: the latest punctual-morning
+# revise now starts at 09:30 (a reply just before the floor) and takes
+# ~5-15 min. One that runs past 10:05 makes this firing's 300 s flock wait
+# time out and exit 0 with no ping (-E 0); the catch-up tick holding the
+# lock pings when it sends, inside the heartbeat check's 1 h grace. The send
+# hold (AUDIO_SEND_HOLD_MINUTES, audio/hold.py) adds its wait to the pass, so
+# with it on a pass runs past 10:05 more often; the same holds then.
+# When the pipeline overran and the deadline lands later still, this firing
+# instead reports the miss (heartbeat) and the catch-up ticks (through
+# 15:55) send. See
+# ainews-preview.timer for the systemd >= 252 note on the timezone suffix.
+OnCalendar=*-*-* 10:00:00 Australia/Sydney
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,10 @@
+User-agent: *
+Disallow: /admin
+Disallow: /unsubscribe
+Disallow: /confirm
+Disallow: /archive/search
+Disallow: /api/archive/search
+
+# The archive is the indexable inventory; the sitemap lists every visible
+# edition (server/archive_routes.py). Absolute URL, as the protocol requires.
+Sitemap: https://news.integuide.com/sitemap.xml

@@ -1,0 +1,15 @@
+[Unit]
+Description=Run the ai_news daily digest each morning
+
+[Timer]
+# Legacy and disabled (the review loop replaced it: ainews-preview + the
+# finalize units). 07:30 Sydney, DST-aware: without the zone it fired at 07:30
+# in the droplet's own timezone (UTC: 17:30/18:30 Sydney), so enabling it by
+# mistake sent a second digest that evening (2026-11-07 audit, ISSUE-7). A
+# --send for a day that already has a live edition is refused anyway. See
+# ainews-preview.timer for the systemd >= 252 note on the timezone suffix.
+OnCalendar=*-*-* 07:30:00 Australia/Sydney
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,60 @@
+# ai_news — daily AI-news digest (FastAPI service + multi-agent pipeline)
+# Mirrors the sibling FastAPI subprojects (by-your-hand / qa-bot).
+#
+# Every deploy brings the venv up to the newest release at least 7 days old
+# that these lines allow (scripts/venv_sync.py), so each range stops below the
+# next major: a major of a package listed here arrives as a Dependabot PR,
+# never with a deploy. A package that only arrives as a dependency is not
+# capped: it moves to the newest release its parents allow, majors included
+# (still 7 days old). List it here with a cap if that matters.
+
+# The installer itself: no deploy step upgrades it otherwise (2026-11-09: 26.1.2, GHSA-qwm4-qh6w-59xr).
+pip>=26.3,<27
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+python-dotenv==1.2.4
+pydantic>=2.14.4,<3
+# Pinned at what production ran when deploys began upgrading (2026-11-04), so a
+# deploy never changes live API calls the suite only mocks. Upgrades arrive
+# as Dependabot PRs.
+anthropic==1.17.0
+# The SDK's HTTP stack: anthropic 1.x runs on httpx2, which pins its
+# httpcore2 exactly, and httpcore2 builds the TLS context of every call.
+# Pinned at what production ran on 2026-12-09, for the same reason as the
+# SDK: otherwise each deploy moves them to the newest release 7 days old,
+# with no PR. Bumps arrive as Dependabot PRs, held for a person
+# (docs/dependabot-triage.md).
+httpx2==2.17.0
+httpcore2==2.17.0
+# Form parsing for the Mailgun inbound-reply webhook (multipart/form-data).
+python-multipart>=0.0.34,<1
+
+# Database — Postgres (prod, via integuide.db) + SQLite (local dev / tests)
+asyncpg>=0.32.0,<1
+aiosqlite>=0.22.1,<1
+alembic>=1.20.1,<2
+
+# Ingestion
+feedparser>=6.0.14,<7
+httpx>=0.29.0,<1
+# A 403 to httpx retries over Chrome's TLS handshake (sources.base._browser_tls_get).
+curl_cffi>=0.17.0,<0.18
+
+# The audio edition (ai_news/audio): ID3 chapter frames and cover art on the
+# episode MP3. Pure Python. The build also needs the ffmpeg + ffprobe BINARIES
+# on PATH (apt install ffmpeg: DEPLOY.md Part 1; they are not a pip package).
+mutagen>=1.48.1,<2
+
+# The public MCP server (server/mcp_routes.py — the ChatGPT plugin / Claude
+# connector). Pinned: 2.x serves both protocol eras (2025 handshake +
+# 2026-07-28, which ChatGPT's MCP Events need) and its API moved a lot in 2.0.
+mcp==2.3.0
+sse-starlette>=3.7.1,<4
+
+# Dev server / tests
+watchfiles>=1.3.0,<2
+pytest>=9.2.0,<10
+pytest-asyncio>=1.5.0,<2
+
+# Shared auth/email/db package (editable install: pip install -e ../packages/shared)
+# integuide — pulls in sqlalchemy[asyncio], pyjwt[crypto], httpx, pydantic[email]

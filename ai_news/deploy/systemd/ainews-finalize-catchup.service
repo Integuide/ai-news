@@ -1,0 +1,56 @@
+[Unit]
+Description=ai_news review finalize catch-up (quiet tick — send a late morning's digest)
+After=network.target
+# Email an alert if a tick crashes. An idle tick (nothing due, window still
+# open) exits 0 silently — this only fires on a real crash.
+OnFailure=ainews-alert@%n.service
+# After a restore from backup this unit is skipped (never failed) until a
+# person removes the hold file (docs/offline-backup.md, "Restore"); every
+# reader send also refuses while it exists (ai_news/restore_hold.py), so
+# this is the second layer. Normally the file never exists.
+ConditionPathExists=!/etc/ainews-restore-hold
+
+[Service]
+Type=oneshot
+User=ainews
+Group=ainews
+WorkingDirectory=/home/ainews/mono/ai_news
+# The replied-morning send, the 09:30 silent-morning send (the no-reply
+# floor) + slow-morning safety net (ticks every min
+# 07:00-09:59, then every 5 min to 15:55). With a reply recorded the deadline accelerates to reply +
+# REVIEW_REPLY_GRACE_MINUTES (pipeline/review._review_deadline), so the next
+# tick applies it via the LLM revise pass and broadcasts within minutes —
+# ahead of the 10:00 sent-by primary (ainews-finalize). And when the preview
+# pipeline overruns (a slow Message-Batches poll once delayed the preview email
+# to 10:16), the reply deadline — REVIEW_WINDOW_MINUTES from the preview EMAIL —
+# lands late; the ticks poll through the morning and send within minutes of the
+# window clearing, so a slow run means "digest shortly after the preview", not
+# "digest tomorrow". --catchup keeps
+# the tick quiet: no heartbeat ping unless it acts, and an issue already held
+# by a failed revise isn't retried every tick (a fresh reply re-arms it).
+#
+# flock: shared with ainews-finalize.service so the two units can't race each
+# other mid-revise (-E 0: a busy lock skips quietly).
+ExecStart=/usr/bin/flock -n -E 0 /home/ainews/ainews-finalize.lock /home/ainews/mono/ai_news/.venv/bin/python scripts/run_daily.py --finalize --catchup
+# Backstop for a hung pass (2026-11-07 audit, OPS-2): Type=oneshot has no
+# start timeout by default, so a finalize stuck on a dead connection held the
+# shared flock forever — every later tick skipped and nothing alerted. 2 h is
+# far past any real pass (a revise runs ~11 min; one editorial call is capped
+# at 30; a revise that fails is run once more in the same pass, but only when
+# it failed inside 20 min: review._REVISE_RETRY_WITHIN_S), and on expiry
+# systemd kills it, the flock frees, and OnFailure
+# emails. A committed revise stays; a kill mid-broadcast rolls the SENT
+# claim back, so the next tick re-sends to everyone (a ~20 s window).
+TimeoutStartSec=2h
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ainews-finalize-catchup
+
+# Security hardening (matches ainews-web / ainews-daily).
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

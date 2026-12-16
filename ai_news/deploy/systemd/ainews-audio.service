@@ -1,0 +1,48 @@
+[Unit]
+Description=ai_news audio edition tick (build the podcast episode of a sent edition)
+After=network.target
+# Email an alert when an edition has used up its build attempts (the tick
+# exits 1 once, on the attempt that gives up) or the tick crashes. A failed
+# attempt that will be retried exits 0: no alert per retry.
+OnFailure=ainews-alert@%n.service
+
+[Service]
+Type=oneshot
+User=ainews
+Group=ainews
+WorkingDirectory=/home/ainews/mono/ai_news
+# After the send and apart from it: for each sent edition that has no episode
+# (or was corrected since its episode was built), write the spoken script,
+# render it to speech, assemble the MP3 and publish it (ai_news/audio/build.py;
+# docs/audio.md). An idle tick is one query. Nothing here can fail a digest:
+# it shares no lock with the finalize units. With the send hold on
+# (AUDIO_SEND_HOLD_MINUTES), a finalize waits, at most that long, for a file
+# this tick writes when the held edition's episode is built (audio/hold.py);
+# a tick that never writes it costs the email its 3-minute pick-up wait or
+# the limit, never the send.
+#
+# flock: its OWN lock, so two ticks never build at once (-n -E 0: a tick that
+# fires mid-build skips quietly without starting Python; a build is ~5
+# minutes). The script takes a second lock itself (AUDIO_DIR/build.lock,
+# build._run_lock), which is what stops a by-hand `run_audio.py --date` from
+# doubling a render beside a tick.
+ExecStart=/usr/bin/flock -n -E 0 /home/ainews/ainews-audio.lock /home/ainews/mono/ai_news/.venv/bin/python scripts/run_audio.py
+# A real build is ~5 minutes (script ~1, speech ~3, assembly under 1). The
+# script call alone is capped at 30 (provider._LLM_TIMEOUT_S) plus one
+# failover and one repair turn; 90 minutes is past any of it. On expiry
+# systemd kills the tick, both locks free, OnFailure emails, and the claimed
+# attempt stays counted: a later tick retries the build AUDIO_RETRY_MINUTES
+# after that claim, while attempts remain.
+TimeoutStartSec=90min
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ainews-audio
+
+# Security hardening (matches ainews-web / ainews-finalize).
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

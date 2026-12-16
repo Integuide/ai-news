@@ -1,0 +1,26 @@
+[Unit]
+Description=ai_news audio edition ticks (every min 07:00-10:59, every 15 min otherwise, Sydney)
+
+[Timer]
+# Two cadences, Australia/Sydney, DST-aware.
+#
+# EVERY MINUTE 07:00-10:59: the hours the digest is sent in (a reply sends it
+# from about 07:20; silence sends it at 09:30; the 10:00 primary is the
+# backstop). The tick wait is the first half of send-to-episode latency, the
+# ~4 minute build the second, so without the send hold an episode is out about
+# 4-5 minutes after the email. With it (AUDIO_SEND_HOLD_MINUTES; audio/hold.py)
+# the tick wait is part of how long the email waits, and a hold no tick has
+# picked up in 3 minutes is given up: every minute keeps both short. Every 2
+# minutes until 2026-11-23. An idle tick is ~2 s of CPU and one query.
+OnCalendar=*-*-* 07..10:00/1 Australia/Sydney
+# EVERY 15 MIN the rest of the day: a late send (the catch-up ticks run to
+# 15:55; a manual send can be any time), a retry of a failed build, and the
+# rebuild after a correction to a sent edition.
+OnCalendar=*-*-* 00..06,11..23:00/15 Australia/Sydney
+AccuracySec=5s
+# Persistent so a reboot mid-morning still gets a tick at once.
+Persistent=true
+# See ainews-preview.timer for the systemd >= 252 note on the timezone suffix.
+
+[Install]
+WantedBy=timers.target

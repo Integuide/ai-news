@@ -1,0 +1,78 @@
+[Unit]
+Description=ai_news daily review finalize (10:00 primary — sent-by check + daily heartbeat)
+After=network.target
+# Email an alert if the finalize step crashes. Templated OnFailure handler, same
+# as ainews-web / ainews-daily. (A finalize that merely *skips* on the review-
+# window guard exits 0 and logs a WARNING instead — this only fires on a crash.)
+OnFailure=ainews-alert@%n.service
+# After a restore from backup this unit is skipped (never failed) until a
+# person removes the hold file (docs/offline-backup.md, "Restore"); every
+# reader send also refuses while it exists (ai_news/restore_hold.py), so
+# this is the second layer. Normally the file never exists.
+ConditionPathExists=!/etc/ainews-restore-hold
+
+[Service]
+Type=oneshot
+User=ainews
+Group=ainews
+WorkingDirectory=/home/ainews/mono/ai_news
+# The 10:00 primary finalize: for every issue still IN_REVIEW whose review
+# deadline has passed, apply any emailed reply via the LLM revise pass, then
+# broadcast to active subscribers. The catch-up ticks (ainews-finalize-
+# catchup) normally sent already — minutes after a reply, or at the 09:30
+# no-reply floor on a silent morning — so this firing confirms the day with
+# the guaranteed heartbeat ping (it was the no-reply send itself until
+# 2026-09-29, when the floor moved from 10:00 to 09:00; 09:30 since 2026-11-22). Issues that never reached IN_REVIEW (e.g. a failed preview)
+# are left untouched — this step can only ever send something you were shown
+# first.
+#
+# Timing: the deadline is max(preview email + REVIEW_WINDOW_MINUTES, the base
+# floor — or the 09:30 no-reply floor when silent), accelerated to reply +
+# REVIEW_REPLY_GRACE_MINUTES once a reply is recorded, so by this 10:00 firing
+# every punctual morning's deadline has cleared. If the preview
+# ran long (a slow scoring batch once pushed it to 10:16), this firing finds
+# the window still open — or no issue in review at all — pings the heartbeat
+# as a MISS (honest signal), and the catch-up ticks send within minutes of the
+# window clearing. A blocked *manual* finalize: re-run with `--finalize --force`.
+#
+# flock: the primary + catch-up finalize are separate units, so systemd's own
+# per-unit serialization doesn't cover them racing each other mid-revise —
+# the lock does. This firing WAITS for the lock (-w 300) rather than skipping
+# (-n) like the catch-up ticks do: the catch-up timer's 5-min cadence starts
+# at 10:00:00 too (this unit's timer inherits systemd's 1-min default
+# AccuracySec, so the two firings coalesce into one wakeup — the journal shows
+# both starting in the same second), so an IDLE tick (~2s, a couple of DB
+# reads) holds the lock right as this unit fires, and with -n it lost that race
+# on 6 of 7 mornings (2026-09-12..18: "Deactivated successfully" in 0s, no
+# Python line, no heartbeat ping — the ping was only ever the catch-up's). A
+# skipped firing never reaches Python, so the today-edition-sent heartbeat
+# check (the honest MISS on a slow morning) never ran either. Waiting is
+# always the better outcome: after an idle tick this firing runs as designed;
+# after a tick that is actively sending it finds the edition SENT and
+# confirms the day. If the lock is still busy after 5 min (a long revise —
+# 17 min once) -E 0 skips quietly as before: that tick pings the heartbeat
+# itself when it acts, and a fully missing daily ping is still caught by the
+# heartbeat monitor's absence alert.
+ExecStart=/usr/bin/flock -w 300 -E 0 /home/ainews/ainews-finalize.lock /home/ainews/mono/ai_news/.venv/bin/python scripts/run_daily.py --finalize
+# Backstop for a hung pass (2026-11-07 audit, OPS-2): Type=oneshot has no
+# start timeout by default, so a finalize stuck on a dead connection held the
+# shared flock forever — every later tick skipped and nothing alerted. 2 h is
+# far past any real pass (a revise runs ~11 min; one editorial call is capped
+# at 30; a revise that fails is run once more in the same pass, but only when
+# it failed inside 20 min: review._REVISE_RETRY_WITHIN_S), and on expiry
+# systemd kills it, the flock frees, and OnFailure
+# emails. A committed revise stays; a kill mid-broadcast rolls the SENT
+# claim back, so the next tick re-sends to everyone (a ~20 s window).
+TimeoutStartSec=2h
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ainews-finalize
+
+# Security hardening (matches ainews-web / ainews-daily).
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

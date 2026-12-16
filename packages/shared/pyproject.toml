@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "integuide"
+version = "0.1.0"
+description = "Shared infrastructure for Integuide projects: auth, email, database"
+requires-python = ">=3.12"
+# Deploys take the newest release at least 7 days old within these ranges
+# (scripts/venv_sync.py), so each stops below the next major.
+dependencies = [
+    "sqlalchemy[asyncio]>=2.0.40,<3",
+    "asyncpg>=0.29.0,<1",
+    "alembic>=1.13.0,<2",
+    # 2.15: below it, 15 advisories (security posture, 2026-11-02).
+    "pyjwt[crypto]>=2.15.0,<3",
+    "httpx>=0.27.0,<1",
+    "python-dotenv>=1.0.0,<2",
+    "fastapi>=0.121.0,<1",  # Depends(scope="function"), used by integuide.auth
+    "pydantic[email]>=2.0.0,<3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.0.0",
+    "pytest-asyncio>=0.23.0",
+    "aiosqlite>=0.20.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["integuide*"]
+
+[tool.setuptools.package-data]
+"integuide" = ["data/*.txt"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"

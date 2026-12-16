@@ -1,0 +1,77 @@
+# The audio edition's voices, pauses and pronunciations (ai_news/audio/tts.py).
+#
+# `voice_id` is an ElevenLabs Voice Library voice. Add every one of them to My
+# Voices in the account whose key is used: the key script reads each voice, a
+# build reads each one it is about to use, and ElevenLabs doesn't say whether a
+# voice that hasn't been added can be read. Never a Default voice (Eric, Sarah,
+# ...): all of them expire on 2026-12-31 (tests/test_audio.py holds the list).
+# Picked by ear by Michael Noetel on 26 Oct 2026 for his podcast of the digest,
+# and kept when it became official: change one only after listening
+# (docs/audio.md, "Voices"). Eddie and Talia took over from Eric and Sarah on
+# 2026-11-22 (ElevenLabs' own suggested replacements, the maintainer's choice).
+# Library voice ids can disappear, so the build checks every id it is about to
+# use and fails with the voice's id when one is gone.
+
+[roles.narrator]
+voice_id = "56bWURjYFHyYyVf490Dp"   # Emma (Australian, female, neutral)
+model_id = "eleven_v4"
+stability = 0.6
+
+# Claude's Vibes. Julia since 2026-12-03, when the maintainer heard a hiss on
+# Rowan (kLhAstPcnnPxqzk6gS5i), retired: measured, Rowan's top band was loud
+# and noise-like where every other voice's is not (docs/audio.md, "Voices").
+# Julia also reads some quotes by women (the female pool below).
+[roles.essay]
+voice_id = "gVuaRk7z9kQv5jysEper"   # Julia - Calm, Authentic and Friendly (British, female)
+model_id = "eleven_v4"
+
+[roles.quote_eddie]
+voice_id = "l7kNoIfnJKPg7779LI2t"   # Eddie - Natural and Helpful (male)
+model_id = "eleven_v4"
+
+[roles.quote_hank]
+voice_id = "wevlkhfRsG0ND2D2pQHq"   # Hank - Natural Conversation (American, male)
+model_id = "eleven_v4"
+
+[roles.quote_christopher]
+voice_id = "mqlDiDxS84MhnMijtd3t"   # Christopher - Friendly American (male)
+model_id = "eleven_v4"
+
+[roles.quote_talia]
+voice_id = "OZ0L6eISlOejga3XjDFt"   # Talia - Warm Soft Guide (female)
+model_id = "eleven_v4"
+
+[roles.quote_julia]
+voice_id = "gVuaRk7z9kQv5jysEper"   # Julia - Calm, Authentic and Friendly (British, female)
+model_id = "eleven_v4"
+
+[quotes]
+# A quote's voice comes from the pool its `speaker` names (the script writer's
+# call: prompts.AUDIO_SCRIPT_SYSTEM_PROMPT, "Fields"). Within a pool the
+# voices rotate, and back-to-back quotes never share one: an unknown author
+# borrows the next voice from another pool when its own would repeat.
+male = ["quote_eddie", "quote_hank"]
+female = ["quote_talia", "quote_julia"]
+unknown = ["quote_christopher"]
+
+[elevenlabs]
+output_format = "mp3_44100_128"
+# Segments rendered at once. Must not exceed the plan's concurrency limit
+# (Starter 3, Creator 5): over it every extra request is a 429.
+concurrency = 3
+# USD per 1,000 characters on the API, for the cost ledger
+# (elevenlabs.io/pricing/api, checked 2026-10-26 by the reader).
+price_per_1k = { eleven_v4 = 0.08, eleven_v3 = 0.08, eleven_multilingual_v2 = 0.08, eleven_v4_turbo = 0.04, eleven_flash_v2_5 = 0.04 }
+
+# Spoken-form substitutions applied to the text sent to the voice engine only
+# (whole words, case-sensitive). The script, the chapters and the show notes
+# keep the real names. Add a line whenever a name is heard mispronounced.
+[pronunciations]
+"LessWrong" = "Less Wrong"
+"METR" = "meter"
+"AISI" = "A I S I"
+"CBRN" = "C B R N"
+"EleutherAI" = "Eleuther A I"
+"SemiAnalysis" = "Semi Analysis"
+"Kimi" = "Kee-mee"
+"arXiv" = "archive"

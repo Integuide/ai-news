@@ -1,0 +1,46 @@
+[Unit]
+Description=ai_news daily review preview (step 1 of 2 — assemble + email the maintainer)
+After=network.target
+# Email an alert if the preview step crashes (so a broken/missed morning preview
+# is noticed). Templated OnFailure handler, same as ainews-web / ainews-daily.
+# (A finalize that merely *skips* on the review-window guard exits 0 and logs a
+# WARNING instead — this only fires on an actual non-zero exit / crash.)
+OnFailure=ainews-alert@%n.service
+# After a restore from backup this unit is skipped (never failed) until a
+# person removes the hold file (docs/offline-backup.md, "Restore"); every
+# reader send also refuses while it exists (ai_news/restore_hold.py), so
+# this is the second layer. Normally the file never exists.
+ConditionPathExists=!/etc/ainews-restore-hold
+
+[Service]
+Type=oneshot
+User=ainews
+Group=ainews
+WorkingDirectory=/home/ainews/mono/ai_news
+# Step 1 of the human-review loop: ingest -> score -> assemble, email the result
+# to REVIEW_EMAIL (you), and mark the issue IN_REVIEW. It does NOT broadcast.
+# Reply to that email whenever: the ainews-finalize-catchup ticks (every min through the review window)
+# apply the reply via the revise pass and send ~5 min later, and send a silent
+# morning as-is at 09:30; ainews-finalize (10:00 Sydney) is the sent-by check
+# + the day's heartbeat.
+ExecStart=/home/ainews/mono/ai_news/.venv/bin/python scripts/run_daily.py --preview
+# Backstop for a hung run. Every pipeline run holds the pipeline lock
+# (pipeline/run.py pipeline_lock), so a preview stuck forever would block
+# tomorrow's too. 5 h covers the lock wait (up to 2 h behind a test run,
+# scripts/run_daily.py SCHEDULED_LOCK_WAIT_S) plus the slowest run seen
+# (2 h 45 min, 2026-07-02); a preview later than ~11:30 is useless anyway.
+# On expiry systemd kills it (the lock drops with its connection) and
+# OnFailure emails.
+TimeoutStartSec=5h
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ainews-preview
+
+# Security hardening (matches ainews-web / ainews-daily).
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

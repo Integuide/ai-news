@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Integuide AI News — ASI-pilled daily digest</title>
+<meta name="description" content="A daily email digest of the most important AI developments from a short-timeline, ASI-pilled perspective.">
+<link rel="canonical" href="https://news.integuide.com/">
+<meta property="og:url" content="https://news.integuide.com/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Integuide AI News">
+<meta property="og:title" content="Integuide AI News — ASI-pilled daily digest">
+<meta property="og:description" content="A daily email digest of the most important AI developments from a short-timeline, ASI-pilled perspective.">
+<meta property="og:image" content="https://news.integuide.com/static/icon-512.png">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://news.integuide.com/static/icon-512.png">
+<!-- Preload the faces that paint above the fold, so on a warm cache (and most
+     cold ones) the first paint is already in the web fonts. fonts.css keeps
+     font-display: swap; the *Fallback faces it declares make a swap that does
+     still happen re-wrap nothing. `crossorigin` is required even same-origin:
+     font fetches are CORS-mode, and a preload without it is fetched twice.
+     server/templates.py preloads the same list (kept in sync by a test). -->
+<link rel="preload" href="/static/fonts/newsreader-normal-400-700-latin.woff2?v=5d70b133" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/fraunces-normal-400-700-latin.woff2?v=48642176" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/fraunces-italic-400-700-latin.woff2?v=b58654dd" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/ibm-plex-mono-normal-400-latin.woff2?v=bb87500e" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/ibm-plex-mono-normal-600-latin.woff2?v=ce9a5ca3" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/fonts.css">
+<!-- How an edition is rendered on the web, shared with the archive's issue page
+     (server/templates.render_issue_body emits the markup this styles). Linked
+     BEFORE the inline styles below so page-level rules still win ties. -->
+<link rel="stylesheet" href="/static/issue.css">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="alternate" type="application/atom+xml" title="Integuide AI News" href="/feed.xml">
+<style>
+  :root{
+    --paper:#f7f7f5; --paper-2:#fbfbfb; --raised:#ffffff;
+    --ink:#1a1918; --ink-soft:#3a3936; --muted:#6b6a66; --faint:#6f6e6a;
+    --rule:#d1d0cc; --rule-soft:#e5e4e1;
+    --accent:#b24444; --accent-d:#963636; --accent-tint:#f6e4e2;
+    --ok:#3c6b3a; --err:#b1271d; --warn:#876a1c;
+    /* unused on this page — kept because this block must define the same token
+       set as app.css for issue.css's sake (enforced by test_archive.py) */
+    --warn-bg:#f6efda; --warn-line:#e6d8ab;
+    --serif-d:"Fraunces","Fraunces Fallback",Georgia,"Times New Roman",serif;
+    --serif:"Newsreader","Newsreader Fallback",Georgia,"Times New Roman",serif;
+    --mono:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0; background:var(--paper); color:var(--ink);
+    font-family:var(--serif); font-size:17px; line-height:1.5;
+    -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+  }
+  ::selection{background:var(--accent-tint); color:var(--accent-d)}
+  a{color:var(--accent); text-decoration:none}
+
+  /* One reading column on every page (app.css sets the same width). 600px read as
+     a phone column on a desktop screen; 780px is still one comfortable measure
+     (~80 characters of Newsreader at 18px) and lets the edition breathe. */
+  .wrap{max-width:780px; margin:0 auto; padding:0 22px 44px}
+
+  /* ---- Nameplate --------------------------------------------------------- */
+  .masthead{text-align:center; padding-top:20px}
+  .rule{height:1px; background:var(--ink); border:0; margin:0}
+  .rule.hair{background:var(--rule)}
+  .rule.thick{height:3px}
+  .nameplate{font-family:var(--serif-d); font-weight:600; font-size:clamp(24px,5.4vw,32px); letter-spacing:.02em;
+    color:var(--ink); margin:0; padding:11px 0 12px; line-height:1}
+  .nameplate .amp{color:var(--accent); font-style:italic; font-weight:500}
+  .dateline{display:flex; align-items:center; justify-content:center; gap:12px; flex-wrap:wrap;
+    font-family:var(--mono); font-size:10.5px; letter-spacing:.16em; text-transform:uppercase; color:var(--muted);
+    padding:8px 0}
+  .dateline a{color:var(--muted)} .dateline a:hover{color:var(--accent)}
+  .dateline .dot{color:var(--accent)}
+
+  /* ---- Ornamental divider ------------------------------------------------ */
+  .orn{display:flex; align-items:center; justify-content:center; gap:13px; margin:24px 0}
+  .orn::before,.orn::after{content:""; width:64px; height:1px; background:var(--rule)}
+  .orn i{width:6px; height:6px; background:var(--accent); transform:rotate(45deg)}
+  .orn i.mid{width:8px; height:8px; background:transparent; border:1.5px solid var(--accent)}
+
+  /* ---- Announcement (the ad headline) ------------------------------------ */
+  .bill{text-align:center; padding:26px 0 4px}
+  .overline{font-family:var(--mono); font-size:11px; letter-spacing:.28em; text-transform:uppercase;
+    color:var(--accent); font-weight:600; margin:0 0 14px}
+  h1{font-family:var(--serif-d); font-optical-sizing:auto; font-weight:600; font-size:clamp(36px,8vw,54px);
+    line-height:1; letter-spacing:-.015em; margin:0 0 6px; color:var(--ink)}
+  .deck{font-family:var(--serif-d); font-style:italic; font-weight:400; font-size:clamp(18px,3.6vw,21px);
+    color:var(--accent); margin:0}
+  /* full column width so the justified edges line up with the headline + coupons */
+  .lede{font-size:16.5px; line-height:1.55; color:var(--ink-soft); margin:14px 0 0;
+    text-align:justify; -webkit-hyphens:auto; hyphens:auto}
+  .lede:first-of-type{margin-top:18px}
+
+  /* ---- Coupon (the subscribe / feedback ads) ----------------------------- */
+  .coupon{position:relative; background:var(--raised); border:2px solid var(--ink); padding:24px 26px 22px; margin:0;
+    text-align:center}
+  .coupon::before{content:""; position:absolute; inset:4px; border:1px solid var(--ink); pointer-events:none}
+  .coupon-tag{font-family:var(--mono); font-size:10.5px; letter-spacing:.2em; text-transform:uppercase;
+    color:var(--accent); font-weight:600; margin:0 0 4px}
+  .coupon h2{font-family:var(--serif-d); font-weight:600; font-size:23px; letter-spacing:-.01em; margin:0 0 4px; color:var(--ink)}
+  .coupon .sub{font-size:15px; color:var(--muted); margin:0 auto 18px; max-width:42ch}
+
+  form{display:flex; gap:14px 16px; flex-wrap:wrap; align-items:flex-end; justify-content:center}
+  .ruled{flex:1 1 240px; min-width:0; text-align:left}
+  .ruled label{display:block; font-family:var(--mono); font-size:9.5px; letter-spacing:.16em; text-transform:uppercase;
+    color:var(--muted); margin:0 0 3px}
+  input[type=email]{width:100%; font-family:var(--serif); font-size:18px; color:var(--ink); background:transparent;
+    border:0; border-bottom:1.5px solid var(--ink); border-radius:0; padding:7px 2px; outline:none; transition:border-color .15s}
+  input[type=email]::placeholder{color:var(--faint); font-style:italic}
+  input[type=email]:focus{border-bottom-color:var(--accent)}
+  textarea{width:100%; font-family:var(--serif); font-size:16px; line-height:1.5; color:var(--ink); background:var(--paper-2);
+    border:1px solid var(--ink); border-radius:0; padding:11px 13px; outline:none; resize:vertical; min-height:96px; transition:border-color .15s}
+  textarea::placeholder{color:var(--faint); font-style:italic}
+  textarea:focus{border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent)}
+  .field{flex:1 1 100%; text-align:left}
+
+  /* The wearable.integuide.com CTA: outlined ink box that fills on hover. */
+  button{font-family:var(--mono); font-weight:600; font-size:12px; letter-spacing:.12em; text-transform:uppercase;
+    color:var(--ink); background:var(--raised); border:2px solid var(--ink); border-radius:0;
+    padding:0 22px; min-height:46px; cursor:pointer; transition:background .15s, color .15s, transform .05s; white-space:nowrap}
+  button:hover{background:var(--ink); color:var(--raised)}
+  button:active{transform:translateY(1px)}
+  button:disabled{opacity:.55; cursor:default}
+
+  .msg{font-family:var(--mono); margin:14px 0 0; font-size:12.5px; line-height:1.5; min-height:4px; letter-spacing:.01em}
+  .msg.ok{color:var(--ok)} .msg.err{color:var(--err)} .msg.warn{color:var(--warn)}
+  /* Scoped to the coupons on purpose: the edition markup injected below carries
+     its own `.note` (a quick take's framing line), which issue.css styles as
+     prose — an unscoped rule here would leak mono + uppercase into it. */
+  .coupon .note{font-family:var(--mono); font-size:11px; letter-spacing:.04em; color:var(--muted); margin:6px 0 0; text-transform:uppercase}
+
+  /* ---- Today's Issue (the latest edition, rendered like the archive) ------ */
+  /* The edition itself is styled by issue.css — the same stylesheet and the
+     same server-rendered markup as the archive's single-issue page, so a story
+     reads identically here and there. Only the section's own framing (overline,
+     date + subject heading, the "read in the archive" link) lives below; the
+     .card surface comes from issue.css too. */
+  .today[hidden]{display:none}
+  .today .overline{margin-bottom:10px; text-align:center}
+  .today-sub{font-size:15px; color:var(--muted); margin:0 auto; max-width:48ch; text-align:center}
+  .today-card{margin:18px 0 0}
+  .today-card .meta{font-family:var(--mono); color:var(--muted); font-size:12px;
+    letter-spacing:.08em; text-transform:uppercase; margin:0}
+  /* Two classes so this outranks issue.css's `.card h2` (one class + one type). */
+  .today-card .today-head{font-family:var(--serif-d); font-weight:600;
+    font-size:clamp(24px,5vw,30px); line-height:1.08; letter-spacing:-.015em;
+    margin:8px 0 0; color:var(--ink); text-align:left}
+  .today-card .lede{font-size:17px; line-height:1.55; text-align:left; margin:14px 0 0}
+  .today-foot{text-align:center; margin:16px 0 0}
+  .today-foot a{font-family:var(--mono); font-size:12px; letter-spacing:.1em; text-transform:uppercase;
+    color:var(--accent)}
+  .today-foot a:hover{color:var(--ink)}
+
+  /* ---- Footer ------------------------------------------------------------ */
+  footer{margin-top:30px; text-align:center}
+  footer .colophon{font-family:var(--mono); font-size:11px; letter-spacing:.06em; line-height:1.9; color:var(--faint);
+    padding-top:16px}
+  footer a{color:var(--muted)} footer a:hover{color:var(--accent)}
+  footer .dot{color:var(--rule)}
+
+  /* ---- Entrance motion --------------------------------------------------- */
+  .reveal{opacity:0; transform:translateY(8px); animation:rise .6s cubic-bezier(.2,.7,.25,1) forwards;
+    animation-delay:calc(var(--i,0) * 85ms)}
+  @keyframes rise{to{opacity:1; transform:none}}
+  @media(prefers-reduced-motion:reduce){.reveal{animation:none; opacity:1; transform:none}}
+
+  @media(min-width:900px){
+    body{font-size:18px}
+    .lede, .today-card .lede{font-size:18px}
+    .coupon{padding:28px 34px 26px}
+  }
+  @media(max-width:520px){
+    h1{font-size:clamp(32px,12vw,44px)}
+    .orn::before,.orn::after{width:40px}
+    form{gap:18px}
+    button{flex:1 1 100%}
+  }
+</style>
+</head>
+<body>
+<main class="wrap">
+
+  <header class="masthead reveal" style="--i:0">
+    <hr class="rule hair">
+    <div class="nameplate">Integuide <span class="amp">AI</span> News</div>
+    <hr class="rule thick">
+    <div class="dateline">
+      <span id="dateline">Daily Edition</span>
+      <span class="dot">◆</span>
+      <a href="/sources">Sources</a>
+      <span class="dot">◆</span>
+      <a href="/archive">Archive</a>
+    </div>
+    <hr class="rule hair">
+  </header>
+
+  <section class="bill reveal" style="--i:1">
+    <p class="overline">Delivered daily around 9am Sydney time</p>
+    <h1>Daily AI News Digest</h1>
+    <p class="lede">Every morning we read the news from frontier labs, research orgs, forums, prediction markets, and twitter, and send you links to the few things that Claude thinks matter most.</p>
+    <p class="lede">We focus on capability advances, unexpected developments, and notable research from the perspective of trying to gauge the overall trajectory of AI and related policy.</p>
+  </section>
+
+  <div class="orn reveal" style="--i:2"><i></i><i class="mid"></i><i></i></div>
+
+  <!-- The id is an anchor: every other page's "Subscribe" link lands here
+       (server/templates.SUBSCRIBE_HREF). -->
+  <div class="coupon reveal" id="subscribe" style="--i:3">
+    <p class="coupon-tag">Subscribe by E-Mail</p>
+    <h2>One email a day</h2>
+    <form id="subscribe-form" autocomplete="on" novalidate>
+      <div class="ruled">
+        <label for="email">Your address</label>
+        <input id="email" type="email" name="email" placeholder="you@organisation.com" autocomplete="email" required>
+      </div>
+      <!-- Anti-spam honeypot (ai_news/antispam.py): same design as the contact
+           form's — hidden from sighted users and assistive tech, opaque name so
+           autofill never touches it. Bots list-bombing /subscribe fill it. -->
+      <div aria-hidden="true" style="position:absolute; left:-9999px; top:auto; width:1px; height:1px; overflow:hidden;">
+        <label for="subscribe-ref">Leave this field blank</label>
+        <input type="text" id="subscribe-ref" name="contact_ref" value="" tabindex="-1" autocomplete="off">
+      </div>
+      <button id="subscribe-btn" type="submit">Subscribe</button>
+    </form>
+    <div id="subscribe-msg" class="msg" role="status" aria-live="polite"></div>
+    <p class="note">Unsubscribe anytime <span class="dot">·</span> or follow the <a href="/feed.xml">RSS feed</a></p>
+  </div>
+
+  <div class="orn reveal" style="--i:4"><i></i><i class="mid"></i><i></i></div>
+
+  <div class="coupon reveal" id="contact" style="--i:5">
+    <p class="coupon-tag">To the Editor</p>
+    <h2>Send us sources or feedback</h2>
+    <p class="sub">Missing a source? Spotted an error? Please tell me!</p>
+    <form id="contact-form" novalidate>
+      <div class="field ruled">
+        <label for="contact-email">Your email (optional)</label>
+        <input id="contact-email" type="email" placeholder="you@organisation.com" autocomplete="email">
+      </div>
+      <div class="field"><textarea id="contact-body" placeholder="Your message, a source to add, or a correction…" aria-label="Message" required></textarea></div>
+      <!-- Anti-spam honeypot (ai_news/antispam.py): hidden from sighted users
+           and assistive tech but present in the DOM. Humans leave it blank;
+           blast-all bots fill it and are silently dropped. Good-faith AI
+           agents can override by following the note injected below (the
+           answer is never on the page, so it cannot be scraped). -->
+      <div aria-hidden="true" style="position:absolute; left:-9999px; top:auto; width:1px; height:1px; overflow:hidden;">
+        <p id="agent-note"></p>
+        <label for="contact-ref">Leave this field blank</label>
+        <input type="text" id="contact-ref" name="contact_ref" value="" tabindex="-1" autocomplete="off">
+      </div>
+      <button id="contact-btn" type="submit">Send message</button>
+    </form>
+    <div id="contact-msg" class="msg" role="status" aria-live="polite"></div>
+    <p class="note">You can also just reply to any digest email.</p>
+  </div>
+
+  <section id="today" class="today" hidden>
+    <div class="orn"><i></i><i class="mid"></i><i></i></div>
+    <p class="overline">Latest issue</p>
+    <p class="today-sub">The full edition, as it went out by email.</p>
+    <div class="card today-card">
+      <p class="meta" id="today-date"></p>
+      <h2 class="today-head" id="today-subject">Latest edition</h2>
+      <div id="today-body"></div>
+    </div>
+    <!-- The AI-generated disclosure, mirroring the archive's issue page. The
+         old <pre> got it for free (render_issue_text appends AI_CAVEAT to the
+         body); the HTML body is content-only, so this surface has to place it.
+         Kept in sync with ai_news.digest.AI_CAVEAT by a test. -->
+    <div class="caveat">Integuide AI News is assembled and edited by AI.</div>
+    <p class="today-foot"><a id="today-link" href="/archive">Read in the archive →</a></p>
+  </section>
+
+  <footer class="reveal" style="--i:7">
+    <hr class="rule hair">
+    <p class="colophon">
+      Integuide AI News <span class="dot">·</span> The digest is compiled by AI using public sources.<br>
+      <a href="/sources">Sources</a> <span class="dot">·</span> <a href="/archive">Archive</a> <span class="dot">·</span> <a href="/releases">AI releases</a> <span class="dot">·</span> <a href="/grants">Funding and fellowships</a> <span class="dot">·</span> <a href="/feed.xml">RSS</a><!-- podcast link -->
+      <span class="dot">·</span> <a href="/connect">Use in ChatGPT or Claude</a>
+      <span class="dot">·</span> <a href="/privacy">Privacy</a> <span class="dot">·</span> <a href="/terms">Terms</a>
+      <span class="dot">·</span> <a href="https://integuide.com/thanks" target="_blank" rel="noopener noreferrer">Thanks</a><br>
+      Built and maintained by <a href="https://hunterjay.com" target="_blank" rel="noopener noreferrer">Hunter Jay</a>
+    </p>
+  </footer>
+</main>
+
+<script>
+// Dateline shows the reader's current date (ambient "today") — not the issue's
+// publication date, which would need to be server-rendered.
+try{
+  document.getElementById("dateline").textContent =
+    new Date().toLocaleDateString("en-GB", {weekday:"long", day:"numeric", month:"long", year:"numeric"});
+}catch(e){}
+
+async function postJSON(url, data){
+  const res = await fetch(url, {
+    method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)
+  });
+  let body = {};
+  try { body = await res.json(); } catch(e) {}
+  return { status: res.status, body };
+}
+function setMsg(el, text, cls){ el.textContent = text || ""; el.className = "msg " + (cls||""); }
+
+const subForm = document.getElementById("subscribe-form");
+const subBtn = document.getElementById("subscribe-btn");
+const subMsg = document.getElementById("subscribe-msg");
+const subEmail = document.getElementById("email");
+// After a "Did you mean …?" warning the next submit confirms — for the
+// corrected address (prefilled) or the originally-typed one (the user can
+// retype it). A real state machine, not just a clear: retyping the original
+// passes through prefixes ("f", "fo", …) that must drop confirmation, but
+// landing exactly on either warned address must RESTORE it — otherwise the
+// retype path can never confirm and loops forever. Any third address stays
+// unconfirmed so a fresh typo gets its own warning.
+let subConfirmed = false;
+let subWarned = null; // {typed, suggested} from the last warning
+subEmail.addEventListener("input", () => {
+  const v = subEmail.value.trim().toLowerCase();
+  subConfirmed = !!subWarned && (v === subWarned.typed || v === subWarned.suggested);
+});
+subForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const email = subEmail.value.trim();
+  if(!email){ setMsg(subMsg, "Please enter your email.", "err"); return; }
+  subBtn.disabled = true; setMsg(subMsg, "Subscribing…", "");
+  try{
+    // Anti-spam token: required server-side (a tokenless POST is silently
+    // dropped as a bot). No fill-time wait here — the signup form skips the
+    // timing trap — but if the load-time fetch failed we must fail VISIBLY
+    // rather than show fake success over a dropped signup.
+    if(!conChallenge) await fetchChallenge();
+    if(!conChallenge){
+      setMsg(subMsg, "Couldn't reach the server — please try again.", "err");
+      return;
+    }
+    const { status, body } = await postJSON("/subscribe", {
+      email, confirmed: subConfirmed,
+      form_ts: conChallenge.token,
+      contact_ref: document.getElementById("subscribe-ref").value || null,
+    });
+    if(body.ok){
+      setMsg(subMsg, body.message, "ok");
+      subConfirmed = false; subWarned = null;
+      if(status === 200) subForm.reset();
+    } else if(body.suggestion){
+      // Probable typo: prefill the correction and ask for one more click
+      // instead of subscribing an address we know is wrong. Never prefill
+      // over an address we already warned about — if the user deliberately
+      // retyped it, clobbering it with the suggestion again would subscribe
+      // an address they don't own on the next click.
+      const retyped = subWarned && email.toLowerCase() === subWarned.typed;
+      subWarned = { typed: email.toLowerCase(),
+                    suggested: (body.suggested_email || "").toLowerCase() };
+      if(body.suggested_email && !retyped){ subEmail.value = body.suggested_email; }
+      subConfirmed = true;
+      setMsg(subMsg, body.suggestion + "  Press Subscribe again to confirm.", "warn");
+    } else {
+      setMsg(subMsg, body.message || "Something went wrong.", "err");
+    }
+  } catch(err){ setMsg(subMsg, "Network error — please try again.", "err"); }
+  finally { subBtn.disabled = false; }
+});
+
+const conForm = document.getElementById("contact-form");
+const conBtn = document.getElementById("contact-btn");
+const conMsg = document.getElementById("contact-msg");
+
+// Anti-spam token (ai_news/antispam.py): fetched at page load and echoed back
+// in the POST. The server hard-drops tokenless submissions (only bots POST
+// blind — this JS is the only real client), and treats a token younger than
+// ~3s as a bot, so the rare submit-time refetch below waits that out.
+let conChallenge = null;
+async function fetchChallenge(){
+  try{
+    const res = await fetch("/api/contact-challenge");
+    if(res.ok){
+      conChallenge = await res.json();
+      const note = document.getElementById("agent-note");
+      if(note) note.textContent = conChallenge.note || "";
+    }
+  }catch(e){ /* retried at submit time */ }
+}
+fetchChallenge();
+
+conForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const body = document.getElementById("contact-body").value.trim();
+  const email = document.getElementById("contact-email").value.trim();
+  if(!body){ setMsg(conMsg, "Please include a message.", "err"); return; }
+  conBtn.disabled = true; setMsg(conMsg, "Sending…", "");
+  try{
+    if(!conChallenge){
+      await fetchChallenge();
+      if(conChallenge) await new Promise(r => setTimeout(r, 3200));
+    }
+    if(!conChallenge){
+      // Both fetches failed: a tokenless POST would be silently dropped
+      // server-side while showing fake success — the one failure mode the
+      // antispam design must never inflict on a human. Fail visibly instead;
+      // the user's retry re-attempts the fetch.
+      setMsg(conMsg, "Couldn't reach the server — please try again.", "err");
+      return;
+    }
+    const { body: resp } = await postJSON("/contact", {
+      email: email || null, body,
+      form_ts: conChallenge.token,
+      contact_ref: document.getElementById("contact-ref").value || null,
+    });
+    setMsg(conMsg, resp.message || "Thanks!", resp.ok ? "ok" : "err");
+    if(resp.ok) conForm.reset();
+  } catch(err){ setMsg(conMsg, "Network error — please try again.", "err"); }
+  finally { conBtn.disabled = false; }
+});
+
+// ---- Today's Issue --------------------------------------------------------
+// Filled in server-side (server/archive_routes.render_home) from the same
+// renderer as the archive's single-issue page, so the edition and its
+// /archive/<id> link are in the HTML crawlers fetch. Before the first edition,
+// or on a DB error, the section stays hidden.
+</script>
+</body>
+</html>

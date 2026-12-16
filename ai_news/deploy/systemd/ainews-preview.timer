@@ -1,0 +1,27 @@
+[Unit]
+Description=Email the ai_news review preview to the maintainer each morning (run starts 06:30 Sydney)
+
+[Timer]
+# 06:30 Australia/Sydney — DST-aware (follows AEST/AEDT), so it's always 06:30 on
+# the east-coast wall clock regardless of the droplet's own timezone.
+#
+# Why 06:30: the preview run is the WHOLE pipeline (Manifold + ingest incl.
+# web-search scouts + scoring batch + editorial assembly), which takes ~40 min on a
+# median morning and 90-110 min on a bad one (observed June-July 2026; the
+# scoring batch alone is capped at AI_BATCH_MAX_WAIT=2700s) — so the preview
+# email lands ~07:15 on a typical morning, review done by ~08:00, digest out at
+# the REVIEW_DEADLINE_LOCAL_TIME=08:30 floor. The window to 08:30 is
+# deliberately short: a slow pipeline or a busy morning just falls through to
+# the REVIEW_NO_REPLY_DEADLINE_LOCAL_TIME=09:30 no-reply send (or a catch-up
+# tick once the reply lands), so nothing is lost — this used to start 05:30,
+# which bought reliability but emailed the reviewer at ~06:15 (see config.py).
+#
+# NOTE: the timezone suffix on OnCalendar needs systemd >= 252 (Ubuntu >= 24.04).
+# Check with `systemctl --version`. On an older host either drop the suffix and
+# set the droplet timezone (`timedatectl set-timezone Australia/Sydney`), or
+# translate to a fixed UTC time by hand (loses DST-awareness).
+OnCalendar=*-*-* 06:30:00 Australia/Sydney
+Persistent=true
+
+[Install]
+WantedBy=timers.target

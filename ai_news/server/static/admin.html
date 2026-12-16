@@ -1,0 +1,1079 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Ops · Integuide AI News</title>
+<link rel="stylesheet" href="/static/fonts.css">
+<link rel="icon" href="/static/favicon.svg">
+<style>
+  :root{
+    --paper:#f7f7f5; --paper-2:#fbfbfb; --raised:#ffffff;
+    --ink:#1a1918; --ink-soft:#3a3936; --muted:#6b6a66; --faint:#6f6e6a;
+    --line:#d6d5d1; --line-soft:#e5e4e1;
+    --accent:#b24444; --accent-d:#963636; --accent-tint:#f6e4e2;
+    --ok:#3c6b3a; --err:#b1271d; --warn:#876a1c;
+    --danger:#8f2f2f; --danger-d:#742525; --panel:#ffffff;
+    --serif-d:"Fraunces","Fraunces Fallback",Georgia,serif; --serif:"Newsreader","Newsreader Fallback",Georgia,serif;
+    --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);
+    font-family:var(--serif);font-size:16px;line-height:1.55;-webkit-font-smoothing:antialiased}
+  ::selection{background:var(--accent-tint);color:var(--accent-d)}
+  a{color:var(--accent)}
+  .wrap{max-width:980px;margin:0 auto;padding:24px 20px 64px}
+  .topbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px;
+    padding-bottom:12px;border-bottom:3px solid var(--ink)}
+  .eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:var(--ink);font-weight:600}
+  .eyebrow::before{content:"●  ";color:var(--accent)}
+  h1{font-family:var(--serif-d);font-size:26px;font-weight:600;margin:3px 0 0;letter-spacing:-.01em}
+  h2{font-family:var(--serif-d);font-size:17px;font-weight:600;margin:0 0 14px;letter-spacing:-.01em}
+  .spacer{flex:1}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:22px;margin:16px 0;
+    box-shadow:0 1px 0 rgba(26,25,24,.03),0 14px 30px -26px rgba(26,25,24,.3)}
+  input,button,select{font-family:var(--serif)}
+  input[type=text],input[type=password]{color:var(--ink);border:1px solid var(--line);border-radius:3px;
+    padding:11px 13px;background:var(--paper-2);outline:none;min-width:240px;font-size:15px}
+  input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-tint)}
+  select{color:var(--ink);border:1px solid var(--line);border-radius:3px;padding:9px 11px;background:var(--paper-2);font-size:14px}
+  button{font-family:var(--mono);font-weight:600;font-size:12.5px;letter-spacing:.06em;text-transform:uppercase;
+    color:var(--paper-2);background:var(--accent);border:1px solid var(--accent);border-radius:3px;
+    padding:11px 16px;cursor:pointer;transition:background .15s}
+  button:hover{background:var(--accent-d);border-color:var(--accent-d)}
+  button:disabled{opacity:.5;cursor:default}
+  button.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+  button.ghost:hover{background:var(--paper-2);border-color:var(--ink)}
+  button.danger{background:var(--danger);border-color:var(--danger)} button.danger:hover{background:var(--danger-d);border-color:var(--danger-d)}
+  .badges{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 6px}
+  .pill{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:11px;font-weight:500;letter-spacing:.04em;
+    border:1px solid var(--line);background:var(--paper-2);border-radius:3px;padding:4px 10px;color:var(--muted);text-transform:uppercase}
+  .pill b{color:var(--ink);font-weight:600}
+  .pill.good b{color:var(--ok)} .pill.warnp b{color:var(--warn)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+  .stat{background:var(--paper-2);border:1px solid var(--line);border-radius:4px;padding:15px}
+  .stat .n{font-family:var(--serif-d);font-size:28px;font-weight:600;letter-spacing:-.01em}
+  .stat .l{font-family:var(--mono);font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin-top:2px}
+  .spark{display:flex;align-items:flex-end;gap:2px;height:54px;margin-top:14px;
+    border-bottom:1px solid var(--line);padding-bottom:2px}
+  table.subs{width:100%;border-collapse:collapse;margin-top:10px;font-size:13.5px}
+  table.subs th{font-family:var(--mono);font-size:10.5px;color:var(--muted);text-transform:uppercase;
+    letter-spacing:.08em;text-align:left;padding:6px 10px;border-bottom:1px solid var(--line)}
+  table.subs td{padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  table.subs td.mono{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap}
+  table.subs tr.gone td{color:var(--muted);text-decoration:line-through}
+  /* On a phone a wide table scrolls inside its card, not the whole page with it
+     (the review-timing table made the panel 716px wide at a 390px viewport). */
+  @media(max-width:760px){table.subs{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}}
+  #envline{overflow-wrap:anywhere}   /* a long From address or model id wraps instead of widening the page */
+  .spark .bar{flex:1;min-width:2px;border-radius:2px 2px 0 0;background:var(--line)}
+  .spark .bar.up{background:var(--ok)} .spark .bar.down{background:var(--err)}
+  .actions{display:flex;gap:10px;flex-wrap:wrap}
+  .msg{font-family:var(--mono);margin-top:12px;font-size:12.5px;min-height:18px}
+  .msg.ok{color:var(--ok)} .msg.err{color:var(--err)} .msg.warn{color:var(--warn)}
+  .runrow{display:flex;gap:16px;align-items:baseline;flex-wrap:wrap;font-family:var(--mono);font-size:12.5px;color:var(--muted);letter-spacing:.02em}
+  .state{font-weight:600;text-transform:uppercase}
+  .state.running{color:var(--accent)} .state.done{color:var(--ok)}
+  .state.error{color:var(--err)} .state.idle{color:var(--muted)}
+  pre.logs{background:#1a1918;color:#d6d5d1;border:1px solid #1a191821;border-radius:4px;padding:15px;overflow:auto;
+    max-height:300px;font-family:var(--mono);font-size:12px;line-height:1.6;margin:12px 0 0;white-space:pre-wrap;word-break:break-word}
+  .summary{display:flex;gap:18px;flex-wrap:wrap;margin-top:10px;font-family:var(--mono);font-size:12px;color:var(--muted)}
+  .summary span b{color:var(--ink);font-weight:600}
+  .summary span.wide{flex-basis:100%}
+  .content{display:grid;grid-template-columns:260px 1fr;gap:16px}
+  @media(max-width:760px){.content{grid-template-columns:1fr}}
+  ul.issues{list-style:none;margin:0;padding:0;max-height:520px;overflow:auto}
+  ul.issues li{padding:11px 13px;border:1px solid var(--line);border-radius:4px;margin-bottom:8px;cursor:pointer;background:var(--paper-2)}
+  ul.issues li:hover{border-color:var(--accent)}
+  ul.issues li.sel{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-tint)}
+  ul.issues .d{font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:3px;letter-spacing:.02em}
+  .tag{display:inline-block;font-family:var(--mono);font-size:9.5px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;
+    border-radius:3px;padding:2px 6px;vertical-align:middle}
+  .tag.sent{background:#e7f1e3;color:var(--ok)} .tag.assembled{background:var(--accent-tint);color:var(--accent)}
+  .tag.draft{background:var(--line-soft);color:var(--muted)} .tag.failed{background:#f6e2df;color:var(--err)}
+  .tag.in_review{background:var(--accent-tint);color:var(--accent)} .tag.expired{background:#f6e2df;color:var(--err)}
+  .today-line{font-size:17px;margin:4px 0 6px}
+  .kv{font-family:var(--mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:14px 0 4px}
+  .reply{border-left:3px solid var(--line);padding:2px 0 2px 12px;margin:8px 0}
+  .reply.queued{border-left-color:var(--warn)} .reply.applied{border-left-color:var(--ok)} .reply.not_applied{border-left-color:var(--err)}
+  pre.note{font-family:var(--serif);font-size:14.5px;line-height:1.5;color:var(--ink-soft);white-space:pre-wrap;word-break:break-word;
+    margin:4px 0 0;max-height:240px;overflow:auto}
+  ul.notes{margin:4px 0 0;padding-left:18px;font-size:13.5px;color:var(--ink-soft)}
+  .item{border-bottom:1px solid var(--line);padding:14px 0}
+  .item:last-child{border-bottom:0}
+  .item .t{font-family:var(--serif-d);font-weight:600;font-size:16px}
+  .item .meta{font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:4px;letter-spacing:.02em}
+  .item .blurb{font-size:15px;color:var(--ink-soft);margin:5px 0 0}
+  .score{display:inline-block;font-family:var(--mono);font-weight:600;border-radius:3px;padding:1px 7px;font-size:11px;background:var(--accent-tint);color:var(--accent);margin-right:6px}
+  iframe.email{width:100%;height:560px;border:1px solid var(--line);border-radius:4px;background:#fff}
+  .hidden{display:none!important}
+  .hint{font-size:13px;color:var(--muted)}
+  code{font-family:var(--mono);background:var(--paper-2);border:1px solid var(--line-soft);border-radius:3px;padding:1px 5px;font-size:12px}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <div class="topbar">
+    <div>
+      <div class="eyebrow">Integuide · AI News</div>
+      <h1>Ops panel</h1>
+    </div>
+    <div class="spacer"></div>
+    <span id="conn" class="hint">not connected</span>
+    <button id="forget" class="ghost hidden" title="Clear the saved token">Forget token</button>
+  </div>
+
+  <!-- Token gate -->
+  <div id="gate" class="card">
+    <h2>Admin token</h2>
+    <p class="hint" id="gate-hint">Enter the <code>AINEWS_ADMIN_TOKEN</code> for this server. It's stored only in this browser.</p>
+    <div class="actions">
+      <input id="token" type="password" placeholder="admin token" aria-label="Admin token" autocomplete="off" spellcheck="false">
+      <button id="connect">Connect</button>
+    </div>
+    <div id="gate-msg" class="msg"></div>
+  </div>
+
+  <!-- Panel (shown once connected) -->
+  <div id="panel" class="hidden">
+
+    <div class="card" id="today-card">
+      <h2>Today <span class="pill" id="today-date"></span></h2>
+      <div id="today-body" class="hint">Loading…</div>
+      <div class="actions hidden" id="today-actions" style="margin-top:12px">
+        <button id="b-finalize" class="hidden">Retry my reply and send</button>
+        <button id="b-corrections" class="hidden">Apply corrections now</button>
+        <button id="b-today-inspect" class="ghost hidden">Inspect this edition ↓</button>
+      </div>
+    </div>
+
+    <!-- The two run cards sit right under Today: on a phone the tables
+         below are several screens long, and these are what a bad morning needs. -->
+    <div class="card" id="run-card">
+      <h2>Run the pipeline</h2>
+      <div class="actions">
+        <button id="b-preview" class="ghost">Run preview (no send)</button>
+        <button id="b-run-test">Run &amp; send test to me</button>
+        <button id="b-send-test" class="ghost">Send latest issue to me</button>
+        <button id="b-send-all" class="danger">Send latest to ALL subscribers</button>
+      </div>
+      <div class="actions" style="margin-top:10px">
+        <input id="test-recipient" type="text" inputmode="email" autocomplete="off"
+               aria-label="Test recipient email (optional)"
+               placeholder="Test recipient (optional — default: you)">
+      </div>
+      <div id="run-msg" class="msg"></div>
+      <p class="hint" style="margin:10px 0 0">“Run &amp; send test to me” emails the result to <b id="maint">the maintainer</b> only, using the real Mailgun credentials — it does <b>not</b> mark the issue as sent, so the real broadcast can still go out later. Fill the test-recipient box to target the test sends at another address instead (e.g. a <code>mail-tester.com</code> check address); it never affects the real broadcast.</p>
+    </div>
+
+    <div class="card" id="status-card">
+      <h2>Run status</h2>
+      <div class="runrow">
+        <span>state: <span id="r-state" class="state idle">idle</span></span>
+        <span id="r-mode"></span>
+        <span id="r-stage"></span>
+        <span id="r-elapsed"></span>
+      </div>
+      <div id="r-started" class="hint"></div>
+      <div id="r-summary" class="summary"></div>
+      <div id="r-error" class="msg err"></div>
+      <pre id="r-logs" class="logs hidden"></pre>
+    </div>
+
+    <div class="card" id="env-card">
+      <h2>Environment</h2>
+      <div id="badges" class="badges"></div>
+      <div id="envline" class="hint"></div>
+    </div>
+
+    <div class="card">
+      <h2>At a glance</h2>
+      <div id="stats" class="grid"></div>
+    </div>
+
+    <div class="card" id="audience-card">
+      <h2>Audience <span class="pill" id="aud-window">30d</span></h2>
+      <div id="aud-stats" class="grid"></div>
+      <div id="aud-chart" class="spark" title="daily net subscriber change"></div>
+      <div id="aud-sources" class="hint" style="margin-top:12px"></div>
+      <details style="margin-top:14px">
+        <summary style="cursor:pointer;font-family:var(--mono);font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)">
+          Recent signups (newest first)</summary>
+        <div id="aud-subs"></div>
+      </details>
+      <details style="margin-top:10px">
+        <summary style="cursor:pointer;font-family:var(--mono);font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)">
+          Export emails (plain text)</summary>
+        <div style="display:flex;margin-top:10px;gap:8px;flex-wrap:wrap;align-items:center">
+          <select id="exp-list"><option value="digest">digest list</option><option value="raw">raw list</option><option value="all">both lists</option></select>
+          <select id="exp-status"><option value="active">active only</option><option value="all">incl. unsubscribed</option></select>
+          <button class="ghost" id="b-exp-load">Load</button>
+          <button class="ghost" id="b-exp-copy" disabled>Copy</button>
+          <button class="ghost" id="b-exp-download" disabled>Download .txt</button>
+          <span id="exp-msg" class="hint"></span>
+        </div>
+        <textarea id="exp-out" readonly spellcheck="false" style="display:none;width:100%;min-height:160px;margin-top:10px;font-family:var(--mono);font-size:12px"></textarea>
+      </details>
+    </div>
+
+    <div class="card" id="manifold-card">
+      <h2>Prediction markets <span id="mf-state" class="pill"></span></h2>
+      <div id="mf-stats" class="grid"></div>
+      <div id="mf-swings" class="hint" style="margin-top:12px"></div>
+    </div>
+
+    <div class="card" id="costs-card">
+      <h2>LLM costs <span class="pill" id="cost-window">30d</span></h2>
+      <div id="cost-stats" class="grid"></div>
+      <div id="cost-chart" class="spark" title="daily API spend"></div>
+      <div id="cost-stages"></div>
+      <p class="hint" style="margin:12px 0 0">Per-call usage recorded by the pipeline itself (tokens + web-search fees, with cache and batch discounts applied), bucketed by Sydney edition day. Counting starts from this feature's deploy — earlier spend isn't backfilled — and calls whose response never arrived (an abandoned batch, a dropped connection) are billed but not counted.</p>
+    </div>
+
+    <div class="card" id="timing-card">
+      <h2>Review loop timing <span class="pill" id="timing-window">30d</span></h2>
+      <div id="timing-stats" class="grid"></div>
+      <div id="timing-chart" class="spark" title="preview → send, minutes"></div>
+      <div id="timing-table"></div>
+      <p class="hint" style="margin:12px 0 0" id="timing-note"></p>
+    </div>
+
+    <div class="card" id="comments-card">
+      <h2>Reader comments <span class="pill" id="comments-count"></span></h2>
+      <p class="hint" style="margin:0 0 10px">Newest first. Hide is reversible; Delete removes the comment; Block stops the author posting and hides all of theirs. A comment from a reader who isn't a subscriber is held until the spam check says no; Unhide shows it.</p>
+      <div id="comments-msg" class="msg"></div>
+      <div id="comments-list"></div>
+    </div>
+
+    <div class="card">
+      <h2>What the pipeline produced</h2>
+      <div class="content">
+        <ul id="issues" class="issues"></ul>
+        <div>
+          <div id="issue-detail" class="hint">Select an issue to inspect its items, or run a preview first.</div>
+          <div class="actions hidden" id="preview-actions" style="margin:12px 0">
+            <button id="b-preview-email" class="ghost">View rendered email ↓</button>
+          </div>
+          <iframe id="email" class="email hidden" sandbox=""></iframe>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</main>
+
+<script>
+const TKEY = "ainews_admin_token";
+let TOKEN = localStorage.getItem(TKEY) || "";
+let poller = null;
+let selectedIssue = null;
+let lastOverview = null;
+
+const $ = (id) => document.getElementById(id);
+// Escapes the apostrophe too: an address may now carry one (o'hara@…), and
+// an escaper that is only safe inside double quotes is one edit from a hole.
+const esc = (s) => (s==null?"":String(s)).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// Only let http(s) links through (mirrors server/templates._safe_url): esc()
+// stops a quote-breakout but NOT a javascript:/data: scheme in an href.
+const safeUrl = (u) => { const s = (u==null?"":String(u)).trim(); return /^https?:\/\//i.test(s) ? s : "#"; };
+// One stat-card builder for the Overview, Manifold, and Audience grids. `color`
+// is optional (used by the Audience card for +gained / −lost tinting).
+const stat = (n, l, color) => `<div class="stat"><div class="n"${color?` style="color:${color}"`:""}>${n}</div><div class="l">${l}</div></div>`;
+
+async function api(path, opts={}){
+  const headers = Object.assign({"X-Admin-Token": TOKEN}, opts.headers || {});
+  if(opts.body){ headers["Content-Type"] = "application/json"; }
+  const res = await fetch(path, {method: opts.method||"GET", headers, body: opts.body?JSON.stringify(opts.body):undefined});
+  let body = null, text = null;
+  const ct = res.headers.get("content-type")||"";
+  if(ct.includes("application/json")){ try{ body = await res.json(); }catch(e){} }
+  else { try{ text = await res.text(); }catch(e){} }
+  return { status: res.status, ok: res.ok, body, text };
+}
+
+function setMsg(el, text, cls){ el.textContent = text||""; el.className = "msg " + (cls||""); }
+
+// --- Connect / gate ---------------------------------------------------------
+
+async function connect(){
+  const r = await api("/admin/api/overview");
+  if(r.status === 503){
+    $("gate-msg").textContent = (r.body && r.body.detail) || "Admin panel is disabled on this server.";
+    $("gate-msg").className = "msg warn";
+    return false;
+  }
+  if(r.status === 401){
+    $("gate-msg").textContent = "Invalid token.";
+    $("gate-msg").className = "msg err";
+    return false;
+  }
+  if(!r.ok){ $("gate-msg").textContent = "Error: HTTP " + r.status; $("gate-msg").className="msg err"; return false; }
+  localStorage.setItem(TKEY, TOKEN);
+  $("gate").classList.add("hidden");
+  $("panel").classList.remove("hidden");
+  $("forget").classList.remove("hidden");
+  $("conn").textContent = "connected";
+  renderOverview(r.body);
+  loadToday();
+  loadAnalytics();
+  loadCosts();
+  loadTiming();
+  loadIssues();
+  loadComments();
+  // Forced: the overview's `run` is this worker's own manager, which reads
+  // idle right through a scheduled run, and an unforced poller waits ~10s
+  // for its first /status read (the one that knows about the timers' runs).
+  startPolling(true);
+  return true;
+}
+
+$("connect").addEventListener("click", () => { TOKEN = $("token").value.trim(); if(TOKEN) connect(); });
+$("token").addEventListener("keydown", (e) => { if(e.key==="Enter"){ TOKEN = $("token").value.trim(); if(TOKEN) connect(); }});
+$("forget").addEventListener("click", () => {
+  localStorage.removeItem(TKEY); TOKEN=""; if(poller) clearInterval(poller);
+  $("panel").classList.add("hidden"); $("gate").classList.remove("hidden");
+  $("forget").classList.add("hidden"); $("conn").textContent="not connected"; setMsg($("gate-msg"),"","");
+});
+
+// --- Today ------------------------------------------------------------------
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + "s")}`;
+const REPLY_STATE = {queued: "queued, not applied yet", applied: "applied", not_applied: "NOT applied"};
+const CORRECTION_STATE = {queued: "queued: applied on the next finalize pass with no edition waiting to send", applied: "applied",
+  not_applied: "NOT applied (declined, or both attempts failed: the email to you says which)"};
+
+// One edition's place in the review loop: where it stands, when it sends,
+// what the reviewer said and what the pipeline recorded. Every time is the
+// server's editorial (Sydney) wall clock, and every server string goes
+// through esc(): reply text and subjects are free text.
+function reviewHtml(e){
+  let head;
+  if(e.status === "sent"){
+    head = `<span class="tag sent">sent</span> at <b>${esc(e.sent_local || "?")}</b> to `
+      + `<b>${esc(e.recipient_count)}</b> ${e.recipient_count === 1 ? "recipient" : "recipients"}`;
+  } else if(e.status === "in_review" && e.held){
+    head = `<span class="tag failed">held</span> since <b>${esc(e.held_since_local || "?")}</b> · NOT sent`;
+  } else if(e.status === "in_review"){
+    const why = e.has_reply ? "a reply is in" : "no reply yet";
+    head = `<span class="tag in_review">in review</span> ` + (
+      !e.deadline_local ? "due now"
+      : e.deadline_passed ? `due since <b>${esc(e.deadline_local)}</b> (${why}) · the next finalize tick sends it`
+      : `sends after <b>${esc(e.deadline_local)}</b> (${why})`);
+  } else if(e.status === "expired"){
+    // A hold nobody released, ended when a newer edition went out. The
+    // operational notes below say when, and what became of its stories.
+    head = `<span class="tag expired">expired</span> held, never released · NOT sent, and it will not be`;
+  } else {
+    head = `<span class="tag ${esc(e.status)}">${esc(e.status)}</span> not in review · nothing is scheduled to send it`;
+  }
+  const facts = [plural(e.item_count || 0, "item")];
+  if(e.preview_local) facts.unshift(`preview out ${esc(e.preview_local)}`);
+  if(e.replies_queued) facts.push(`${plural(e.replies_queued, "reply", "replies")} queued`);
+  if(e.replies_applied) facts.push(`${plural(e.replies_applied, "reply", "replies")} applied`);
+  if(e.replies_not_applied) facts.push(`${plural(e.replies_not_applied, "reply", "replies")} NOT applied`);
+  const out = [`<div class="today-line">${head}</div>`, `<div class="hint">${facts.join(" · ")}</div>`];
+  if(e.held && e.held_why) out.push(`<div class="msg err">${esc(e.held_why)}</div>`);
+  if((e.replies || []).length){
+    out.push(`<div class="kv">Your replies</div>`);
+    for(const r of e.replies){
+      out.push(`<div class="reply ${esc(r.state)}"><div class="hint">${esc(r.at_local || "?")} · `
+        + `${esc(REPLY_STATE[r.state] || r.state)}${r.sender ? ` · ${esc(r.sender)}` : ""}</div>`
+        + `<pre class="note">${esc(r.body)}</pre></div>`);
+    }
+  }
+  if(e.revise_note){
+    out.push(`<div class="kv">Editor's note on your reply</div><pre class="note">${esc(e.revise_note)}</pre>`);
+  }
+  // Corrections made after the send: what readers are shown, then each
+  // "Correction:" request and what became of it.
+  if((e.corrections || []).length){
+    out.push(`<div class="kv">Corrections shown to readers</div>`);
+    for(const c of e.corrections){
+      out.push(`<div class="reply applied"><div class="hint">${esc(c.date || "?")} · `
+        + `${plural(c.changes || 0, "change")}</div><pre class="note">${esc(c.note)}</pre></div>`);
+    }
+  }
+  if((e.correction_requests || []).length){
+    out.push(`<div class="kv">Your correction requests</div>`);
+    for(const r of e.correction_requests){
+      out.push(`<div class="reply ${esc(r.state)}"><div class="hint">${esc(r.at_local || "?")} · `
+        + `${esc(CORRECTION_STATE[r.state] || r.state)}`
+        + `${r.attempts ? ` · ${plural(r.attempts, "attempt")}` : ""}</div>`
+        + `<pre class="note">${esc(r.body)}</pre></div>`);
+    }
+  }
+  if((e.ops_notes || []).length){
+    out.push(`<div class="kv">Operational notes</div><ul class="notes">` + e.ops_notes.map(n =>
+      `<li>${n.at_local ? `[${esc(n.at_local)}] ` : ""}<b>${esc(n.stage)}</b>: ${esc(n.message)}`
+      + `${n.count > 1 ? ` (x${esc(n.count)})` : ""}</li>`).join("") + `</ul>`);
+  }
+  return out.join("");
+}
+
+function todayHtml(d){
+  const out = [];
+  const e = d.edition;
+  if(e){
+    out.push(`<div style="font-family:var(--serif-d);font-weight:600;font-size:17px">${esc(e.subject || e.run_date)}</div>`);
+    out.push(reviewHtml(e));
+  } else {
+    out.push(`<div class="today-line">No edition for <b>${esc(d.run_date)}</b> yet.</div>`);
+    const u = d.unreviewed;
+    out.push(u
+      ? `<div class="hint">An issue assembled at ${esc(u.created_local || "?")} (${esc(u.status)}, `
+        + `${plural(u.item_count || 0, "item")}) has not reached review: its run is still going (Run status says so), `
+        + `it stopped before the preview email, or it was a panel test run.</div>`
+      : `<div class="hint">Nothing is assembled for today. The preview run makes the edition; `
+        + `Run status shows whether one is in progress.</div>`);
+  }
+  for(const o of (d.other_in_review || [])){
+    out.push(`<div class="kv">Also in review: ${esc(o.run_date)}</div>`
+      + `<div style="font-weight:600">${esc(o.subject || "")}</div>` + reviewHtml(o));
+  }
+  for(const x of (d.expired || [])){
+    out.push(`<div class="kv">Expired unsent: ${esc(x.run_date)}</div>`
+      + `<div style="font-weight:600">${esc(x.subject || "")}</div>` + reviewHtml(x));
+  }
+  for(const c of (d.corrections_pending || [])){
+    out.push(`<div class="msg warn">${plural(c.count, "correction")} queued for the `
+      + `<b>${esc(c.run_date)}</b> edition: applied to its archive copy on the next finalize pass `
+      + `that has no edition waiting to send, or now with “Apply corrections now”. Nothing is re-sent.</div>`);
+  }
+  out.push(`<div class="hint" style="margin-top:12px">Times are ${esc(d.timezone)} wall clock · as of ${esc(d.now_local)}</div>`);
+  return out.join("");
+}
+
+// Every edition a finalize pass would act on, today's first.
+const inReview = (d) => [d && d.edition, ...((d && d.other_in_review) || [])]
+  .filter(e => e && e.status === "in_review");
+const queuedReplies = (d) => inReview(d).reduce((n, e) => n + (e.replies_queued || 0), 0);
+// Correction requests waiting, on any sent edition.
+const queuedCorrections = (d) => ((d && d.corrections_pending) || []).reduce((n, c) => n + (c.count || 0), 0);
+
+let lastToday = null;
+function renderToday(d){
+  lastToday = d;
+  $("today-date").textContent = d.run_date;
+  $("today-body").className = "";
+  $("today-body").innerHTML = todayHtml(d);
+  const e = d.edition;
+  // "Retry my reply and send" only while a reply is waiting to be applied:
+  // with none queued the timers (or send-to-all) are the tools.
+  const queued = queuedReplies(d);
+  const corrections = queuedCorrections(d);
+  $("today-actions").classList.toggle("hidden", !e && !queued && !corrections);
+  $("b-finalize").classList.toggle("hidden", !queued);
+  $("b-finalize").onclick = queued ? () => startRun("finalize") : null;
+  // "Apply corrections now" only while one is queued: an idle finalize tick
+  // applies them too; this is for the hours no tick runs, and for a morning
+  // when today's edition is still in review (the ticks send first).
+  $("b-corrections").classList.toggle("hidden", !corrections);
+  $("b-corrections").onclick = corrections ? () => startRun("corrections") : null;
+  $("b-today-inspect").classList.toggle("hidden", !e);
+  $("b-today-inspect").onclick = e ? async () => {
+    await loadIssue(e.id);
+    $("issue-detail").scrollIntoView({behavior: "smooth", block: "start"});
+  } : null;
+}
+// Returns the payload (or null on a failed load) so a caller about to act on
+// today's edition can read it fresh.
+async function loadToday(){
+  const r = await api("/admin/api/today");
+  if(!r.ok || !r.body){
+    $("today-body").className = "msg err";
+    $("today-body").textContent = `Could not load today's edition (HTTP ${r.status}).`;
+    return null;
+  }
+  renderToday(r.body);
+  return r.body;
+}
+
+// --- Overview ---------------------------------------------------------------
+
+function pill(label, value, cls){
+  return `<span class="pill ${cls||''}">${esc(label)} <b>${esc(value)}</b></span>`;
+}
+function renderOverview(d){
+  lastOverview = d;
+  const e = d.env;
+  const badges = [
+    pill("env", e.environment),
+    pill("db", e.db, e.db==="postgres"?"good":""),
+    pill("llm", e.llm, e.llm==="claude"?"good":"warnp"),
+    pill("mailgun", e.mailgun, e.mailgun==="configured"?"good":"warnp"),
+  ];
+  $("badges").innerHTML = badges.join("");
+  $("envline").innerHTML =
+    `from <code>${esc(e.from_address||"—")}</code> · base <code>${esc(e.app_base_url)}</code> · `
+    + `maintainer <code>${esc(e.maintainer_email||"(unset)")}</code><br>`
+    + `scouts <code>${esc(e.scout_model)}</code> · scoring <code>${esc(e.scoring_model)}</code> · assembly <code>${esc(e.assembly_model)}</code> · `
+    + `threshold ${e.relevance_threshold} · items ${e.issue_min_items}–${e.issue_max_items} (avg ${e.issue_target_items})`;
+  $("maint").textContent = e.maintainer_email || "(MAINTAINER_EMAIL unset)";
+
+  const c = d.counts;
+  $("stats").innerHTML = [
+    stat(c.active_subscribers, "active subs"),
+    stat(c.raw_feed_subscribers, "raw feed"),
+    stat(c.total_subscribers, "total subs"),
+    stat(c.enabled_sources+"/"+c.total_sources, "enabled sources"),
+    stat(c.total_issues, "issues"),
+    stat(c.sent_issues, "sent"),
+  ].join("");
+
+  // disable test buttons if there's nowhere to send (no maintainer set and
+  // no explicit test recipient typed in)
+  updateTestButtons();
+  renderManifold(d.manifold);
+  renderRun(d.run);
+}
+
+function renderManifold(m){
+  if(!m){ $("manifold-card").classList.add("hidden"); return; }
+  $("manifold-card").classList.remove("hidden");
+  const st = $("mf-state");
+  st.textContent = m.enabled ? "on" : "off";
+  st.className = "pill " + (m.enabled ? "good" : "warnp");
+  const lastPoll = m.last_poll ? new Date(m.last_poll).toLocaleString() : "never";
+  $("mf-stats").innerHTML = [
+    stat(m.tracked_markets, "tracked"),
+    stat(m.featured_markets, "featured"),
+    stat(m.snapshots, "snapshots"),
+    stat(m.recent_swings, "swings (7d)"),
+  ].join("");
+  const sw = m.latest_swings || [];
+  if(!sw.length){
+    $("mf-swings").innerHTML = `Last poll: ${esc(lastPoll)} · no swings recorded yet.`;
+    return;
+  }
+  const rows = sw.map(s => {
+    const who = s.answer_text ? `“${esc(s.answer_text)}” ` : "";
+    const why = s.reason ? ` — ${esc(s.reason)}` : "";
+    return `<li>${esc(s.run_date)}: ${who}${esc(s.label)}${why}</li>`;
+  }).join("");
+  $("mf-swings").innerHTML = `Last poll: ${esc(lastPoll)}<ul class="mf-swing-list">${rows}</ul>`;
+}
+
+// --- Audience analytics -----------------------------------------------------
+
+async function loadAnalytics(){
+  const r = await api("/admin/api/analytics");
+  if(r.ok) renderAnalytics(r.body);
+  loadSubscribers();
+}
+// Recent signups table (admin-token gated server-side — these are subscriber
+// emails, never publicly reachable). Newest first so a bot signup wave is
+// visible at a glance.
+async function loadSubscribers(){
+  const r = await api("/admin/api/subscribers?limit=100");
+  if(!r.ok) return;
+  const subs = r.body.subscribers || [];
+  $("aud-subs").innerHTML = subs.length ? `
+    <table class="subs">
+      <tr><th>When (UTC)</th><th>Email</th><th>List</th><th>Status</th><th>Source</th></tr>
+      ${subs.map(s => `
+        <tr class="${s.status === "active" ? "" : "gone"}">
+          <td class="mono">${esc((s.created_at||"").replace("T"," ").slice(0,16))}</td>
+          <td>${esc(s.email)}</td>
+          <td class="mono">${esc(s.list)}</td>
+          <td class="mono">${esc(s.status)}</td>
+          <td class="mono">${esc(s.source||"")}</td>
+        </tr>`).join("")}
+    </table>` : `<div class="hint" style="margin-top:10px">No subscribers yet.</div>`;
+}
+// Plaintext export: one email per line, the whole list (no row cap), sorted —
+// the same admin-token-gated endpoint a maintainer can curl. Loaded on demand
+// (the token rides the X-Admin-Token header, so a plain <a href> can't do it).
+let expText = "", expName = "subscribers.txt";
+function expMsg(text){ $("exp-msg").textContent = text || ""; }
+// Nothing stale ever sits behind Copy/Download: a failed load or a changed
+// select drops the previous export until Load is pressed again.
+function resetExport(msg){
+  expText = ""; $("exp-out").value = ""; $("exp-out").style.display = "none";
+  $("b-exp-copy").disabled = $("b-exp-download").disabled = true; expMsg(msg);
+}
+async function loadExport(){
+  const list = $("exp-list").value, status = $("exp-status").value;
+  const r = await api(`/admin/api/subscribers.txt?list=${list}&status=${status}`);
+  if(!r.ok){ resetExport(`export failed (${r.status})`); return; }
+  expText = r.text || ""; expName = `subscribers-${list}-${status}.txt`;
+  const n = expText ? expText.trim().split("\n").length : 0;
+  $("exp-out").value = expText; $("exp-out").style.display = "";
+  expMsg(`${n} address${n === 1 ? "" : "es"}`);
+  $("b-exp-copy").disabled = $("b-exp-download").disabled = !n;
+}
+$("b-exp-load").onclick = loadExport;
+$("exp-list").onchange = $("exp-status").onchange = () => resetExport("");
+$("b-exp-copy").onclick = async () => {
+  try{ await navigator.clipboard.writeText(expText); expMsg("copied"); }
+  catch(e){ $("exp-out").select(); expMsg("select-all + copy (clipboard blocked)"); }
+};
+$("b-exp-download").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([expText], {type: "text/plain"}));
+  a.download = expName; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+// --- Review loop timing -----------------------------------------------------
+
+async function loadTiming(){
+  const r = await api("/admin/api/review-timing");
+  if(r.ok) renderTiming(r.body);
+}
+// Minutes as a human duration: the gaps run from 1 min to a held-digest 12h.
+function fmtMins(m){
+  if(m == null) return "—";
+  const sign = m < 0 ? "−" : "";
+  m = Math.abs(m);
+  return m < 60 ? `${sign}${m}m` : `${sign}${Math.floor(m/60)}h ${String(m%60).padStart(2,"0")}m`;
+}
+// "HH:MM" strictly after "HH:MM"; false when either is missing (no floor is
+// configured in dev, and an in-review edition has no send time yet).
+function pastFloor(sent, floor){ return !!(sent && floor && sent > floor); }
+function renderTiming(t){
+  $("timing-window").textContent = t.window_days + "d";
+  const s = t.summary || {}, sch = t.schedule || {};
+  $("timing-stats").innerHTML = [
+    stat(s.median_preview_local || "—", "median preview out"),
+    stat(s.median_reply_local || "—", "median reply in"),
+    stat(s.median_sent_local || "—", "median edition out"),
+    stat(fmtMins(s.median_preview_to_reply_minutes), "preview → reply"),
+    stat(fmtMins(s.median_reply_to_send_minutes), "reply → send"),
+    stat(s.editions ? `${s.replied}/${s.editions}` : "—", "editions replied to"),
+  ].join("");
+
+  const series = t.series || [];
+  const max = Math.max(30, ...series.map(d => d.preview_to_send_minutes || 0));
+  // A day whose edition shipped after the no-reply floor is the thing this
+  // card exists to surface — colour it rather than making the reader compare
+  // each bar against a number in the note below.
+  const late = {};
+  for(const e of (t.editions || [])) if(pastFloor(e.sent_local, sch.no_reply_deadline_local)) late[e.run_date] = true;
+  $("timing-chart").innerHTML = series.map(d => {
+    const v = d.preview_to_send_minutes;
+    if(v == null) return `<div class="bar" style="height:2px" title="${esc(d.date)}: no edition"></div>`;
+    const h = Math.max(2, Math.round(Math.abs(v)/max*100));
+    const cls = late[d.date] ? "down" : "up";
+    const when = late[d.date] ? " (past the no-reply deadline)" : "";
+    return `<div class="bar ${cls}" style="height:${h}%" title="${esc(d.date + ": preview → send " + fmtMins(v) + when)}"></div>`;
+  }).join("");
+
+  const rows = t.editions || [];
+  $("timing-table").innerHTML = rows.length ? `
+    <table class="subs">
+      <tr><th>Edition</th><th>Preview out</th><th>Reply in</th><th>Edition out</th>
+          <th>P→R</th><th>R→S</th><th>Total</th><th>Recipients</th><th></th></tr>
+      ${rows.map(e => `
+        <tr>
+          <td class="mono">${esc(e.run_date)}</td>
+          <td class="mono">${esc(e.preview_local || "—")}</td>
+          <td class="mono">${esc(e.reply_local || "—")}${e.reply_count > 1 ? ` <span class="hint">+${e.reply_count-1}</span>` : ""}</td>
+          <td class="mono">${esc(e.sent_local || "—")}</td>
+          <td class="mono">${fmtMins(e.preview_to_reply_minutes)}</td>
+          <td class="mono">${fmtMins(e.reply_to_send_minutes)}</td>
+          <td class="mono">${fmtMins(e.preview_to_send_minutes)}</td>
+          <td class="mono">${e.sent_local ? e.recipient_count : "—"}</td>
+          <td class="mono">${e.expired ? '<span class="tag expired">expired unsent</span> ' : e.sent_local ? "" : '<span class="tag assembled">in review</span> '}${e.held && !e.expired ? '<span class="tag failed">held</span> ' : ""}${e.late_reply ? '<span class="tag draft">late reply</span>' : ""}</td>
+        </tr>`).join("")}
+    </table>` : `<div class="hint" style="margin-top:10px">No reviewed editions in this window yet.</div>`;
+
+  const floors = [
+    sch.reply_deadline_local ? `${sch.reply_deadline_local} once you've replied` : null,
+    sch.no_reply_deadline_local ? `${sch.no_reply_deadline_local} on a silent morning` : null,
+  ].filter(Boolean).join(", ");
+  $("timing-note").textContent =
+    `Wall-clock times in ${t.timezone}. “Preview out” is when the review window opened — `
+    + `the instant the preview was due to go out (stamped even if Mailgun errored, or no `
+    + `reviewer address is configured). “Reply in” is the first reply the webhook recorded, `
+    + `“edition out” is the broadcast. R→S measures from the last reply the send could act on; `
+    + `a reply recorded after the send is flagged late and excluded. `
+    + (floors ? `Deadline floors: ${floors}; ` : "")
+    + `a reply brings the send forward to ${sch.reply_grace_minutes ?? 2} min after it, `
+    + `applied by the next catch-up tick (every minute through the review window).`;
+}
+
+// --- LLM costs --------------------------------------------------------------
+
+async function loadCosts(){
+  const r = await api("/admin/api/costs");
+  if(r.ok) renderCosts(r.body);
+}
+function fmtUsd(v){ return "$" + (v||0).toFixed(2); }
+function fmtTok(n){
+  n = n||0;
+  return n >= 1e6 ? (n/1e6).toFixed(1)+"M" : n >= 1e3 ? Math.round(n/1e3)+"k" : String(n);
+}
+function renderCosts(c){
+  $("cost-window").textContent = c.window_days + "d";
+  const p = c.period || {}, t = c.totals || {};
+  $("cost-stats").innerHTML = [
+    stat(fmtUsd(p.today), "today"),
+    stat(fmtUsd(p.last_7_days), "last 7 days"),
+    stat(fmtUsd(p.last_30_days), "last 30 days"),
+    stat(t.calls||0, "api calls"),
+    stat(fmtTok((t.input_tokens||0)+(t.cache_read_tokens||0)+(t.cache_write_tokens||0)), "input toks"),
+    stat(fmtTok(t.output_tokens), "output toks"),
+  ].join("");
+  const series = c.series || [];
+  const max = Math.max(0.01, ...series.map(d => d.cost_usd));
+  $("cost-chart").innerHTML = series.map(d => {
+    const h = Math.max(2, Math.round(d.cost_usd/max*100));
+    const title = `${d.date}: ${fmtUsd(d.cost_usd)}`;
+    return `<div class="bar ${d.cost_usd>0?"up":""}" style="height:${h}%" title="${esc(title)}"></div>`;
+  }).join("");
+  const rows = c.by_stage || [];
+  $("cost-stages").innerHTML = rows.length ? `
+    <table class="subs">
+      <tr><th>Feature</th><th>Cost</th><th>Calls</th><th>In</th><th>Out</th><th>Cache r/w</th><th>Searches</th><th>Fetches</th><th>Models</th></tr>
+      ${rows.map(s => `
+        <tr>
+          <td>${esc(s.stage)}</td>
+          <td class="mono">${fmtUsd(s.cost_usd)}</td>
+          <td class="mono">${s.calls}</td>
+          <td class="mono">${fmtTok(s.input_tokens)}</td>
+          <td class="mono">${fmtTok(s.output_tokens)}</td>
+          <td class="mono">${fmtTok(s.cache_read_tokens)} / ${fmtTok(s.cache_write_tokens)}</td>
+          <td class="mono">${s.web_search_requests}</td>
+          <td class="mono">${s.web_fetch_requests ?? 0}</td>
+          <td class="mono">${esc(fmtModels(s))}</td>
+        </tr>`).join("")}
+    </table>
+    ${(c.by_model||[]).length ? `<div class="hint" style="margin-top:8px">By model: ${
+      esc(c.by_model.map(m => `${m.model} ${fmtUsdSmall(m.cost_usd)} (${m.calls} call${m.calls===1?"":"s"})`).join(" · "))
+    }</div>` : ""}` : `<div class="hint" style="margin-top:10px">No LLM usage recorded yet — rows appear after the next pipeline run.</div>`;
+}
+// A short failover segment can cost fractions of a cent — "$0.00" would read
+// as "cost nothing", which is exactly the number this split exists to show.
+function fmtUsdSmall(v){ return v > 0 && v < 0.01 ? "<$0.01" : fmtUsd(v); }
+// Per-model dollar split within a stage ("claude-fable-5 $14.20, claude-opus-4-8 $1.67");
+// falls back to the bare model names for a server that predates by_model.
+function fmtModels(s){
+  if((s.by_model||[]).length)
+    return s.by_model.map(m => `${m.model} ${fmtUsdSmall(m.cost_usd)}`).join(", ");
+  return (s.models||[]).join(", ");
+}
+
+function renderAnalytics(a){
+  $("aud-window").textContent = a.window_days + "d";
+  const t = a.totals, dl = a.deliverability;
+  $("aud-stats").innerHTML = [
+    stat(a.active_subscribers, "active subs"),
+    stat("+"+t.gained, "gained", "var(--ok)"),
+    stat("−"+t.lost, "lost", "var(--err)"),
+    stat((t.net>=0?"+":"")+t.net, "net", t.net>=0?"var(--ok)":"var(--err)"),
+    stat(dl.bounced, "bounces"),
+    stat(dl.complained, "complaints"),
+  ].join("");
+  const series = a.series || [];
+  const max = Math.max(1, ...series.map(d => Math.abs(d.net)));
+  $("aud-chart").innerHTML = series.map(d => {
+    const h = Math.max(2, Math.round(Math.abs(d.net)/max*100));
+    const cls = d.net>0 ? "up" : (d.net<0 ? "down" : "");
+    const inn = d.subscribed + d.resubscribed, out = d.unsubscribed + d.bounced + d.complained;
+    const title = `${d.date}: net ${d.net>=0?"+":""}${d.net} (in ${inn}, out ${out})`;
+    return `<div class="bar ${cls}" style="height:${h}%" title="${esc(title)}"></div>`;
+  }).join("");
+  const src = a.signups_by_source || [];
+  $("aud-sources").innerHTML = src.length
+    ? `Signups by source (${a.window_days}d): ` + src.map(s => `<code>${esc(s.source)}</code> ${s.count}`).join(" · ")
+    : `No signups in the last ${a.window_days} days.`;
+}
+
+// --- Runs -------------------------------------------------------------------
+
+function testRecipient(){
+  return $("test-recipient").value.trim();
+}
+
+function updateTestButtons(){
+  const noTarget = !(lastOverview?.env.maintainer_email) && !testRecipient();
+  $("b-run-test").disabled = noTarget;
+  $("b-send-test").disabled = noTarget;
+}
+$("test-recipient").addEventListener("input", updateTestButtons);
+
+// The broadcast's confirm, from a Today payload read just before it (null if
+// that read failed). A send over queued replies ships without them, and the
+// reviewer is only told afterwards by email: say it here, before the send.
+function sendAllConfirm(today){
+  const s = today && today.send_all;
+  const what = s && s.run_date ? `the ${s.run_date} edition` : "the latest issue";
+  let text = `Send ${what} to ALL ${lastOverview?.counts.active_subscribers} active subscriber(s)?`
+    + `\n\nThis is the REAL broadcast and marks the issue as sent.`;
+  if(s && s.queued_replies){
+    const n = s.queued_replies;
+    text += `\n\n${plural(n, "queued reply", "queued replies")} will NOT be applied: `
+      + `the edition goes out as it stands now, without ${n === 1 ? "that change" : "those changes"}. `
+      + `To apply ${n === 1 ? "it" : "them"} first, cancel and use “Retry my reply and send” on the Today card.`;
+  } else if(!s){
+    text += `\n\nCould not check for queued replies: any reply still queued will NOT be applied.`;
+  }
+  return text;
+}
+
+// "Retry my reply and send": the timers' own finalize, started now.
+function finalizeConfirm(today){
+  const n = queuedReplies(today), days = inReview(today).map(e => e.run_date);
+  return `Apply ${plural(n, "queued reply", "queued replies")} and send to ALL `
+    + `${lastOverview?.counts.active_subscribers} active subscriber(s)?`
+    + `\n\nThis runs the finalize the timers run, now: the editor pass applies your `
+    + `${n === 1 ? "reply" : "replies"} (it can take ten minutes or more), then the edition goes out for real.`
+    + `\n\nIf a reply still can't be applied, nothing is sent and the edition stays held.`
+    + (days.length > 1 ? `\n\nIt acts on every edition in review: ${days.join(", ")}.` : "");
+}
+
+// "Apply corrections now": changes archive copies only, sends nothing.
+function correctionsConfirm(today){
+  const days = ((today && today.corrections_pending) || []).map(c => c.run_date);
+  return `Apply ${plural(queuedCorrections(today), "queued correction")} to the archive copy of `
+    + `${days.join(", ")}?`
+    + `\n\nThe editor pass rewrites what your correction names (a minute or two each). `
+    + `Readers see a dated correction note on the edition. Nothing is re-sent to subscribers, `
+    + `and you get an email saying what changed.`;
+}
+
+const CONFIRMS = {
+  preview: null,
+  run_send_test: (to) => `Run the pipeline now and email the result to ${to}?\n\nThis uses the real Mailgun credentials but sends only to that one address.`,
+  send_test: (to) => `Send the latest assembled issue to ${to}?`,
+  send_all: (to, today) => sendAllConfirm(today),
+  finalize: (to, today) => finalizeConfirm(today),
+  corrections: (to, today) => correctionsConfirm(today),
+};
+
+async function startRun(mode){
+  const isTest = mode === "run_send_test" || mode === "send_test";
+  const recipient = isTest ? testRecipient() : "";
+  const to = recipient || lastOverview?.env.maintainer_email;
+  const confirmFn = CONFIRMS[mode];
+  // The two real sends read today's state fresh: a reply may have landed (or
+  // a timer may have sent) since the card was last drawn.
+  const sends = mode === "send_all" || mode === "finalize" || mode === "corrections";
+  const today = sends ? (await loadToday()) || (mode === "send_all" ? null : lastToday) : null;
+  if(mode === "send_all" && today && today.send_all && today.send_all.refused){
+    setMsg($("run-msg"), today.send_all.refused, "err");
+    return;
+  }
+  if(mode === "finalize" && !queuedReplies(today)){
+    setMsg($("run-msg"), "No reply is queued any more: see the Today card for where the edition stands.", "warn");
+    return;
+  }
+  if(mode === "corrections" && !queuedCorrections(today)){
+    setMsg($("run-msg"), "No correction is queued any more: a finalize pass has already read it.", "warn");
+    return;
+  }
+  if(confirmFn && !window.confirm(confirmFn(to, today))) return;
+  setMsg($("run-msg"), "Starting…", "");
+  const body = recipient ? {mode, recipient} : {mode};
+  const r = await api("/admin/api/run", {method:"POST", body});
+  if(r.status === 409){ setMsg($("run-msg"), "A run is already in progress.", "warn"); return; }
+  if(!r.ok){ setMsg($("run-msg"), (r.body && r.body.detail) || ("HTTP "+r.status), "err"); return; }
+  setMsg($("run-msg"), `Started run #${r.body.run_id} (${mode}).`, "ok");
+  renderRun(r.body.run);
+  startPolling(true);
+}
+
+$("b-preview").addEventListener("click", ()=>startRun("preview"));
+$("b-run-test").addEventListener("click", ()=>startRun("run_send_test"));
+$("b-send-test").addEventListener("click", ()=>startRun("send_test"));
+$("b-send-all").addEventListener("click", ()=>startRun("send_all"));
+
+function fmtElapsed(a, b){
+  if(!a) return "";
+  const start = new Date(a).getTime();
+  const end = b ? new Date(b).getTime() : Date.now();
+  const s = Math.max(0, Math.round((end-start)/1000));
+  if(s < 60) return `${s}s`;
+  // Hours matter here: a scheduled morning legitimately runs 1-2h, and this
+  // card is now where you watch one that looks stuck. "136m" reads as a bug.
+  if(s < 3600) return `${Math.floor(s/60)}m ${s%60}s`;
+  return `${Math.floor(s/3600)}h ${Math.floor((s%3600)/60)}m`;
+}
+
+function renderRun(run){
+  if(!run){ return; }
+  const st = $("r-state");
+  st.textContent = run.state;
+  st.className = "state " + run.state;
+  // A scheduled run comes from the timer's own process (run_state.py), so it
+  // has no panel run id and its logs are in the journal, not here.
+  const sched = run.source === "scheduled";
+  $("r-mode").textContent = run.mode
+    ? (sched ? `mode: ${run.mode} (scheduled)` : `mode: ${run.mode} (#${run.run_id})`)
+    : "";
+  $("r-stage").textContent = run.stage ? `stage: ${run.stage}` : "";
+  $("r-elapsed").textContent = run.started_at ? `elapsed: ${fmtElapsed(run.started_at, run.finished_at)}` : "";
+  // The start time itself, not just the elapsed count: "started 06:30, still
+  // going" is the thing you want to see on a morning that looks stuck.
+  $("r-started").textContent = run.started_at
+    ? `started ${new Date(run.started_at).toLocaleString()}`
+      + (sched ? " by the scheduled timer — logs are in the journal" : "")
+    : "";
+  const s = run.summary;
+  $("r-summary").innerHTML = s ? [
+    s.ingested!=null?`<span>ingested <b>${s.ingested}</b></span>`:"",
+    s.scored_kept!=null?`<span>kept <b>${s.scored_kept}</b></span>`:"",
+    s.issue_item_count!=null?`<span>issue items <b>${s.issue_item_count}</b></span>`:"",
+    (s.sent_to!=null)?`<span>sent to <b>${s.sent_to}</b></span>`:"",
+    s.subject?`<span>subject <b>${esc(s.subject)}</b></span>`:"",
+    // A finalize's own account: which edition went out, which still waits.
+    s.message?`<span class="wide">${esc(s.message)}</span>`:"",
+  ].join("") : "";
+  $("r-error").textContent = run.error || "";
+  const logs = $("r-logs");
+  if(run.logs && run.logs.length){
+    logs.classList.remove("hidden");
+    const atBottom = logs.scrollTop + logs.clientHeight >= logs.scrollHeight - 20;
+    logs.textContent = run.logs.join("\n");
+    if(atBottom) logs.scrollTop = logs.scrollHeight;
+  } else {
+    logs.classList.add("hidden");
+  }
+}
+
+let wasRunning = false;
+let lastState = "idle";
+let idleTicks = 0;
+let todayTicks = 0;
+function startPolling(force){
+  if(poller) clearInterval(poller);
+  const tick = async (forced) => {
+    // Today's edition moves without the panel: a reply lands, a timer sends.
+    // Re-read it once a minute (the ticks are 2s apart).
+    if(++todayTicks % 30 === 0) loadToday();
+    // Poll every 2s while a run is active; throttle to ~every 10s when idle so
+    // the panel doesn't spam the access/journal logs we're trying to keep clean.
+    if(!forced && lastState !== "running" && (++idleTicks % 5 !== 0)) return;
+    const r = await api("/admin/api/status");
+    if(!r.ok) return;
+    lastState = r.body.state;
+    renderRun(r.body);
+    $("r-elapsed").textContent = r.body.started_at ? `elapsed: ${fmtElapsed(r.body.started_at, r.body.finished_at)}` : "";
+    if(r.body.state === "running"){ wasRunning = true; }
+    else if(wasRunning){
+      // a run just finished — refresh overview + audience + costs + timing + issue list
+      wasRunning = false;
+      const ov = await api("/admin/api/overview"); if(ov.ok) renderOverview(ov.body);
+      loadToday();
+      loadAnalytics();
+      loadCosts();
+      loadTiming();
+      loadIssues();
+    }
+  };
+  poller = setInterval(tick, 2000);
+  if(force){ idleTicks = 0; tick(true); }
+}
+
+// --- Reader comments (ai_news/comments.py) ---------------------------------
+
+// The spam check's verdict, when it says something the hidden tag doesn't.
+function spamTag(v, lost){
+  if(v === null || v === undefined){
+    // The server decides "lost" (pending over 10 minutes) on its own clock.
+    return lost ? ' <span class="tag">not checked (lost)</span>' : ' <span class="tag">spam check pending</span>';
+  }
+  if(v === "overruled") return ' <span class="tag">spam check overruled</span>';
+  if(v === "unchecked" || v === "failed" || v === "unclear") return ` <span class="tag">not checked (${esc(v)})</span>`;
+  return "";
+}
+
+async function loadComments(){
+  const r = await api("/admin/api/comments/recent?limit=30");
+  if(!r.ok){ setMsg($("comments-msg"), "Couldn't load comments: HTTP " + r.status, "err"); return; }
+  const list = r.body.comments || [];
+  $("comments-count").textContent = `${r.body.count} total`;
+  $("comments-list").innerHTML = list.map(c => `
+    <div class="item" data-id="${esc(c.id)}" data-author="${esc(c.author_id)}">
+      <div class="t"><b>${esc((c.reader_text||{}).display_name||"?")}</b>${c.guest?' <span class="tag">not a subscriber</span>':""}${c.author_blocked?' <span class="tag">blocked</span>':""}${c.hidden?` <span class="tag">${c.spam_verdict==="spam"?"hidden by spam check":(c.guest&&!["clean","overruled"].includes(c.spam_verdict)?"held":"hidden")}</span>`:""}${spamTag(c.spam_verdict, c.check_lost)}
+        <span class="hint"> · <a href="/archive/${esc(c.issue_id)}#comments" target="_blank" rel="noopener">${esc(c.run_date)}</a>${c.about?` · on “${esc(c.about)}”`:""} · ${esc((c.created_at||"").slice(0,16).replace("T"," "))} UTC</span></div>
+      <div class="blurb" style="white-space:pre-wrap">${esc((c.reader_text||{}).body)}</div>
+      <div class="actions" style="margin:6px 0 0">
+        <button class="ghost" data-act="${c.hidden?"unhide":"hide"}">${c.hidden?"Unhide":"Hide"}</button>
+        <button class="ghost" data-act="delete">Delete</button>
+        ${c.guest?"":c.author_blocked?'<button class="ghost" data-act="unblock">Unblock author</button>':'<button class="danger" data-act="block">Block author</button>'}
+      </div>
+    </div>`).join("") || '<p class="hint">No comments yet.</p>';
+  document.querySelectorAll("#comments-list button[data-act]").forEach(b =>
+    b.addEventListener("click", () => moderateComment(b)));
+}
+
+async function moderateComment(button){
+  const row = button.closest("[data-id]");
+  const act = button.dataset.act;
+  const confirmText = {delete: "Delete this comment for good?",
+    block: "Block this author? Every comment of theirs is hidden too."}[act];
+  if(confirmText && !confirm(confirmText)) return;
+  const path = (act === "block" || act === "unblock")
+    ? `/admin/api/comment-authors/${row.dataset.author}/${act}`
+    : `/admin/api/comments/${row.dataset.id}/${act}`;
+  const r = await api(path, {method: "POST"});
+  if(!r.ok){
+    setMsg($("comments-msg"), r.status === 403 ? "That needs the full admin token." : "Failed: HTTP " + r.status, "err");
+    return;
+  }
+  setMsg($("comments-msg"), "", "");
+  loadComments();
+}
+
+// --- Content viewer ---------------------------------------------------------
+
+async function loadIssues(){
+  const r = await api("/admin/api/issues");
+  if(!r.ok) return;
+  const issues = r.body.issues || [];
+  $("issues").innerHTML = issues.map(i => {
+    const tag = `<span class="tag ${i.status}">${esc(i.status)}</span>`;
+    const sel = selectedIssue===i.id ? "sel" : "";
+    return `<li class="${sel}" data-id="${i.id}">
+      <div>${esc(i.subject||i.run_date)} ${tag}</div>
+      <div class="d">${esc(i.run_date)} · ${i.item_count} items${i.recipient_count?` · sent ${i.recipient_count}`:""}</div>
+    </li>`;
+  }).join("") || '<li class="hint" style="cursor:default;border:0">No issues yet.</li>';
+  document.querySelectorAll("#issues li[data-id]").forEach(li =>
+    li.addEventListener("click", () => loadIssue(li.dataset.id)));
+}
+
+// The detail pane's HTML for one issue: its review story (replies, the
+// editor's note, operational notes: what the preview email and the ack
+// carried, kept where a past edition can be looked up) above its items.
+function issueDetailHtml(d){
+  const items = (d.items||[]).map(it => `
+    <div class="item">
+      <div class="t"><span class="score">${it.relevance_score!=null?it.relevance_score:"—"}</span>
+        <a href="${esc(safeUrl(it.url))}" target="_blank" rel="noopener">${esc(it.title)}</a></div>
+      <div class="meta">${esc(it.source||"web")}${it.position!=null?` · #${it.position+1}`:""}</div>
+      ${it.blurb?`<div class="blurb">${esc(it.blurb)}</div>`:""}
+      ${it.relevance_reason?`<div class="meta">why: ${esc(it.relevance_reason)}</div>`:""}
+    </div>`).join("");
+  return `
+    <div style="font-weight:700;font-size:16px">${esc(d.subject||d.run_date)}</div>
+    <div class="hint" style="margin:2px 0 8px">${esc(d.run_date)} · status ${esc(d.status)} · ${d.item_count} items</div>
+    ${d.review?`<div style="margin:0 0 14px;padding-bottom:12px;border-bottom:1px solid var(--line)">${reviewHtml(d.review)}</div>`:""}
+    ${d.intro?`<p>${esc(d.intro)}</p>`:""}
+    ${items || '<p class="hint">No items in this issue.</p>'}`;
+}
+
+async function loadIssue(id){
+  selectedIssue = id;
+  document.querySelectorAll("#issues li").forEach(li => li.classList.toggle("sel", li.dataset.id===id));
+  const r = await api("/admin/api/issues/"+id);
+  if(!r.ok){ $("issue-detail").textContent = "Could not load issue."; return; }
+  $("issue-detail").innerHTML = issueDetailHtml(r.body);
+  $("preview-actions").classList.remove("hidden");
+  $("email").classList.add("hidden");
+  $("b-preview-email").onclick = () => loadPreview(id);
+}
+
+async function loadPreview(id){
+  const r = await api("/admin/api/issues/"+id+"/preview");
+  if(r.text==null){ return; }
+  const f = $("email");
+  f.srcdoc = r.text;
+  f.classList.remove("hidden");
+}
+
+// --- boot -------------------------------------------------------------------
+if(TOKEN){ $("token").value = TOKEN; connect(); }
+</script>
+</body>
+</html>

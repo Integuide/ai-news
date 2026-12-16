@@ -1,0 +1,509 @@
+/* Shared design system for the ai_news web pages — "technical-manual broadsheet".
+ *
+ * The landing page (index.html) keeps its own inline <style>; this file mirrors
+ * the same tokens, fonts, and component look so the server-rendered pages
+ * (archive, single-issue view, sources) read as the same publication
+ * without coupling to it. Linked from the page shell in server/templates.py.
+ *
+ * Aesthetic: technical-manual broadsheet — warm neutral paper (the
+ * wearable.integuide.com family palette, not ivory), warm near-black ink, the
+ * Integuide red as the single accent, Fraunces (display serif) + Newsreader
+ * (reading serif) + IBM Plex Mono (technical labels), thin rules and square
+ * corners instead of heavy cards. */
+
+:root {
+  --paper: #f7f7f5;
+  --paper-2: #fbfbfb;
+  --raised: #ffffff;
+  --ink: #1a1918;
+  --ink-soft: #3a3936;
+  --muted: #6b6a66;
+  --faint: #6f6e6a;
+  --rule: #d1d0cc;
+  --rule-soft: #e5e4e1;
+  --accent: #b24444;
+  --accent-d: #963636;
+  --accent-tint: #f6e4e2;
+  --ok: #3c6b3a;
+  --err: #b1271d;
+  --warn: #876a1c;
+  --warn-bg: #f6efda;
+  --warn-line: #e6d8ab;
+
+  --serif-d: "Fraunces", "Fraunces Fallback", Georgia, "Times New Roman", serif;
+  --serif: "Newsreader", "Newsreader Fallback", Georgia, "Times New Roman", serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 18px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+::selection { background: var(--accent-tint); color: var(--accent-d); }
+
+a { color: var(--accent); text-decoration: none; }
+
+/* One reading column on every page (index.html sets the same width): ~80
+   characters of Newsreader at 18px, wide enough not to read as a phone column
+   on a desktop screen. */
+.wrap { max-width: 780px; margin: 0 auto; padding: 0 22px 48px; }
+
+/* --- Masthead (nameplate) ------------------------------------------------- */
+
+.masthead { text-align: center; padding-top: 20px; margin-bottom: 6px; }
+.rule { height: 1px; background: var(--ink); border: 0; margin: 0; }
+.rule.hair { background: var(--rule); }
+.rule.thick { height: 3px; }
+.nameplate {
+  display: block; font-family: var(--serif-d); font-weight: 600; font-size: clamp(24px, 5.4vw, 32px);
+  letter-spacing: .02em; color: var(--ink); margin: 0; padding: 11px 0 12px; line-height: 1; text-decoration: none;
+}
+.nameplate .amp { color: var(--accent); font-style: italic; font-weight: 500; }
+.dateline {
+  display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap;
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase;
+  color: var(--muted); padding: 8px 0;
+}
+.dateline a { color: var(--muted); text-decoration: none; }
+.dateline a:hover, .dateline a.active { color: var(--accent); }
+.dateline .dot { color: var(--accent); }
+
+/* --- Headings ------------------------------------------------------------- */
+
+h1 {
+  font-family: var(--serif-d); font-optical-sizing: auto; font-weight: 600;
+  font-size: clamp(32px, 6vw, 44px); line-height: 1.04; letter-spacing: -.02em;
+  margin: 26px 0 12px; color: var(--ink);
+}
+.lede { font-size: 18px; line-height: 1.55; color: var(--ink-soft); margin: 0 0 20px; max-width: 70ch; }
+.meta { font-family: var(--mono); color: var(--muted); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
+
+/* --- Cards (subtle surfaces, not heavy boxes) ----------------------------- */
+
+/* `.card` / `.card h2` / `.empty` live in issue.css — the landing page needs
+   the same paper surface for its "Today's Issue" section, and that stylesheet
+   is the one both pages share. Everything below refines them. */
+
+/* The small uppercase tag beside a card heading ("Wide net", "Firehose"). */
+.pill {
+  font-family: var(--mono); font-size: 10px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase;
+  border-radius: 0; padding: 3px 8px;
+}
+
+/* --- Sources page --------------------------------------------------------- */
+
+/* Intro: centred heading + full-width justified lede, mirroring the landing
+   page's masthead bill (index.html: .bill is centred, .lede is justified). */
+.sources-intro { text-align: center; margin-bottom: 8px; }
+.sources-intro .lede {
+  max-width: none; margin: 16px 0 0;
+  text-align: justify; -webkit-hyphens: auto; hyphens: auto;
+}
+
+/* The "wide net" note — broad web search + trends + prediction markets. */
+.wide-net { background: var(--raised); }
+.wide-net h2 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.wide-net .pill { color: var(--accent-d); background: var(--accent-tint); border: 1px solid var(--accent-tint); }
+.wide-net > p { color: var(--ink-soft); margin: 0 0 12px; font-size: 16px; }
+ul.net-points { list-style: none; padding: 0; margin: 0; }
+ul.net-points li { position: relative; padding: 0 0 11px 22px; color: var(--ink-soft); font-size: 16px; line-height: 1.55; }
+ul.net-points li:last-child { padding-bottom: 0; }
+ul.net-points li::before { content: "›"; position: absolute; left: 3px; top: -1px; color: var(--accent); font-family: var(--mono); font-weight: 600; }
+ul.net-points li b { color: var(--ink); }
+
+/* Archive index intro: centred "Past Issues" heading + centred lede. */
+.archive-intro { text-align: center; margin-bottom: 8px; }
+.archive-intro .lede { margin-left: auto; margin-right: auto; }
+
+/* Category header inside a source card (mirrors the archive .month rule). */
+.src-cat {
+  font-family: var(--mono); font-size: 11px; letter-spacing: .18em; text-transform: uppercase;
+  color: var(--accent); font-weight: 600; margin: 0 0 4px; padding-bottom: 10px; border-bottom: 2px solid var(--ink);
+}
+.src-note { color: var(--muted); font-size: 14px; margin: 12px 0 14px; }
+ul.src-list { list-style: none; padding: 0; margin: 0; }
+ul.src-list li { padding: 13px 0; border-bottom: 1px solid var(--rule); }
+ul.src-list li:last-child { border-bottom: 0; }
+.src-name { font-family: var(--serif-d); font-weight: 600; color: var(--ink); text-decoration: none; font-size: 18px; letter-spacing: -.01em; }
+.src-name:hover { color: var(--accent); }
+.src-name::after { content: " ↗"; font-family: var(--mono); font-size: 11px; color: var(--faint); }
+
+/* X accounts as a denser wrapped chip list (40+ people). */
+ul.src-people { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+ul.src-people li { margin: 0; }
+ul.src-people a {
+  display: inline-block; font-family: var(--serif); font-size: 15px; color: var(--ink-soft);
+  background: var(--paper-2); border: 1px solid var(--rule); padding: 5px 11px; text-decoration: none;
+}
+ul.src-people a:hover { color: var(--accent); border-color: var(--accent); }
+
+.src-add h2 { font-family: var(--serif-d); font-weight: 600; font-size: 20px; margin: 0 0 8px; }
+.src-add p { color: var(--ink-soft); margin: 0; font-size: 16px; }
+
+/* --- Archive index -------------------------------------------------------- */
+
+.month {
+  font-family: var(--mono); font-size: 11px; letter-spacing: .18em; text-transform: uppercase;
+  color: var(--accent); font-weight: 600;
+  margin: 34px 0 2px; padding-bottom: 10px; border-bottom: 2px solid var(--ink);
+}
+ul.issues { list-style: none; padding: 0; margin: 0; }
+ul.issues li { padding: 15px 0; border-bottom: 1px solid var(--rule); }
+ul.issues li:last-child { border-bottom: 0; }
+.issue-link { font-family: var(--serif-d); font-weight: 600; color: var(--ink); text-decoration: none; font-size: 19px; letter-spacing: -.01em; }
+.issue-link:hover { color: var(--accent); }
+.issue-row-meta { display: block; font-family: var(--mono); color: var(--muted); font-size: 12px; letter-spacing: .04em; margin-top: 5px; }
+
+/* --- Archive search ------------------------------------------------------- */
+
+/* The box: same input/button language as the raw-feed signup, centred under
+   the archive lede. `type=search` gets the same square treatment. */
+.archive-search { display: flex; gap: 10px; max-width: 560px; margin: 4px auto 28px; }
+.archive-search input[type="search"] {
+  flex: 1 1 220px; min-width: 0; font: inherit; font-size: 16px; color: var(--ink);
+  background: var(--raised); border: 1px solid var(--rule); border-radius: 0;
+  padding: 9px 12px; -webkit-appearance: none; appearance: none;
+}
+.archive-search input[type="search"]:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
+.archive-search button {
+  font-family: var(--mono); font-weight: 600; font-size: 12px; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--ink); background: var(--raised); border: 2px solid var(--ink); border-radius: 0;
+  padding: 10px 16px; cursor: pointer; transition: background .15s, color .15s;
+}
+.archive-search button:hover { background: var(--ink); color: var(--raised); }
+
+.search-summary { color: var(--ink-soft); font-size: 16px; margin: 0 0 6px; }
+.search-summary b { color: var(--ink); }
+.search-also { color: var(--muted); font-size: 14px; }
+
+ul.results { list-style: none; padding: 0; margin: 0; }
+ul.results > li { padding: 20px 0; border-bottom: 1px solid var(--rule); }
+ul.results > li:last-child { border-bottom: 0; }
+ul.hits { list-style: none; padding: 0; margin: 12px 0 0; }
+ul.hits li { padding: 8px 0 8px 14px; border-left: 2px solid var(--rule-soft); margin-bottom: 6px; }
+.hit-kind {
+  display: inline-block; font-family: var(--mono); font-size: 10px; letter-spacing: .14em; text-transform: uppercase;
+  color: var(--accent-d); background: var(--accent-tint); padding: 2px 7px; margin-right: 8px; vertical-align: 2px;
+}
+.hit-head { font-family: var(--serif-d); font-weight: 600; font-size: 16px; color: var(--ink); text-decoration: none; }
+.hit-head:hover { color: var(--accent); }
+.src-out { font-family: var(--mono); font-size: 11px; color: var(--faint); text-decoration: none; margin-left: 8px; white-space: nowrap; }
+.src-out:hover { color: var(--accent); }
+.hit-snippet { margin: 5px 0 0; color: var(--ink-soft); font-size: 15px; line-height: 1.5; }
+.hit-snippet mark { background: #fbeaa6; color: var(--ink); padding: 0 1px; }
+ul.hits li.hit-more { border-left-color: transparent; padding-top: 0; font-family: var(--mono); font-size: 12px; letter-spacing: .04em; }
+.hit-more a { color: var(--muted); text-decoration: none; }
+.hit-more a:hover { color: var(--accent); }
+
+/* The When / Section / Sort rows: plain links, the current option bold. The
+   options wrap inside their own column (a hanging indent under the label),
+   spaced rather than dotted so a wrapped line never opens on a separator;
+   line height doubles as touch spacing on a phone. */
+.search-opts { margin: 0 0 16px; padding-bottom: 12px; border-bottom: 1px solid var(--rule); }
+.search-opts p { display: flex; align-items: baseline; margin: 0; font-family: var(--mono); font-size: 12px; letter-spacing: .04em; line-height: 2.1; color: var(--faint); }
+.search-opts .opts { display: flex; flex-wrap: wrap; gap: 0 14px; }
+.search-opts a, .search-opts b { white-space: nowrap; }  /* wrap between options, never inside one */
+.search-opts a { color: var(--ink-soft); text-decoration: none; border-bottom: 1px solid var(--rule); }
+.search-opts a:hover { color: var(--accent); border-bottom-color: var(--accent); }
+.search-opts b { color: var(--ink); font-weight: 600; }
+.opts-label { flex: 0 0 6.5em; text-transform: uppercase; letter-spacing: .14em; font-size: 10px; color: var(--muted); }
+.search-suggest { font-size: 17px; color: var(--ink-soft); margin: 10px 0 0; }
+.search-suggest a { color: var(--accent); }
+.search-suggest b { font-style: italic; }
+.archive-intro code, .search-summary code { font-family: var(--mono); font-size: .85em; color: var(--ink); white-space: nowrap; }
+
+/* "Show more": the search button's look, full width under the list.
+   `.btn-link` is the same look on any other link that should read as a button. */
+.search-more, .btn-link {
+  display: block; text-align: center; margin: 18px 0 6px; padding: 10px 16px;
+  font-family: var(--mono); font-weight: 600; font-size: 12px; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--ink); background: var(--raised); border: 2px solid var(--ink); text-decoration: none;
+  transition: background .15s, color .15s;
+}
+.search-more:hover, .btn-link:hover { background: var(--ink); color: var(--raised); }
+
+/* The edition's podcast episode (templates.audio_player): the browser's own
+   control at the column's full width, under the headline. */
+.listen { margin: 4px 0 22px; }
+.listen .meta { margin: 0 0 6px; }
+.listen audio { display: block; width: 100%; height: 40px; }
+.listen .listen-follow { margin: 8px 0 0; }
+/* /podcast: a row of app buttons, and the feed's address with its copy button.
+   Smaller than a page's main button (the maintainer, 2026-11-23). A button the
+   phone can't open is [hidden], so a phone's two fit on one line. */
+.apps, .feed-address { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.apps .btn-link, .feed-address .btn-link {
+  margin: 0; cursor: pointer; padding: 6px 10px; font-size: 11px; letter-spacing: .08em; border-width: 1px;
+}
+.apps [hidden], .feed-address [hidden] { display: none; }
+
+/* --- Release timeline (/releases) ----------------------------------------- */
+
+/* One block per release, a day's releases beside its date, a month under one
+   rule. Everything wraps instead of switching at a breakpoint: on a phone the
+   date sits above its day's releases and the kind tag drops under the name.
+   The card is `.releases.timeline`, so these tie the issue.css `.releases`
+   rules on specificity and win by order (app.css loads second). */
+.rel-jump { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 10px; margin-top: 20px; }
+.rel-jump a {
+  display: inline-flex; align-items: baseline; gap: 8px; padding: 9px 14px;
+  border: 1px solid var(--rule); background: var(--raised); color: var(--ink); text-decoration: none;
+  font-family: var(--mono); font-size: 12px; letter-spacing: .06em; text-transform: uppercase;
+}
+.rel-jump a:hover { border-color: var(--ink); }
+.rel-jump a span { color: var(--muted); }
+
+.timeline .rel-month { scroll-margin-top: 14px; }
+.timeline .rel-month-head {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px;
+  margin-top: 34px; padding-bottom: 9px; border-bottom: 2px solid var(--ink);
+  font-family: var(--mono); text-transform: uppercase;
+}
+.timeline .rel-month:first-child .rel-month-head { margin-top: 2px; }
+.timeline .rel-month-head h2 {
+  margin: 0; font-family: var(--mono); font-size: 12px; font-weight: 600; letter-spacing: .16em; color: var(--accent-d);
+}
+.timeline .rel-month-head span { font-size: 11px; letter-spacing: .08em; color: var(--muted); }
+
+.timeline .rel-day { display: flex; flex-wrap: wrap; gap: 6px 24px; padding: 18px 0 20px; border-bottom: 1px solid var(--rule); }
+.timeline .rel-month:last-child .rel-day:last-child { border-bottom: 0; padding-bottom: 4px; }
+.timeline .rel-when { flex: 0 0 84px; padding-top: 5px; font-family: var(--mono); }
+.timeline .rel-when a {
+  display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; color: var(--ink);
+  text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 4px;
+}
+.timeline .rel-when a:hover { color: var(--accent); }
+.timeline .rel-dow { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.timeline .rel-when time { font-size: 14px; font-weight: 500; white-space: nowrap; }
+.timeline .rel-items { flex: 1 1 420px; min-width: 0; }
+
+.timeline .rel + .rel { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--rule-soft); }
+.timeline .rel-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 14px; }
+.timeline .rel-title { margin: 0; font-family: var(--serif-d); font-weight: 600; font-size: 21px; line-height: 1.2; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.timeline .rel-name {
+  font-size: inherit; color: var(--ink);
+  text-decoration: underline; text-decoration-color: var(--rule); text-decoration-thickness: 1px; text-underline-offset: 4px;
+}
+.timeline a.rel-name:hover { color: var(--accent); text-decoration-color: currentColor; }
+.timeline span.rel-name { text-decoration: none; }
+.timeline .rel-kind {
+  flex: none; font-family: var(--mono); font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase;
+  color: var(--muted); border: 1px solid var(--rule); padding: 2px 7px;
+}
+.timeline p.rel-note { margin: 6px 0 0; font-size: 17px; line-height: 1.5; color: var(--ink-soft); }
+.timeline p.rel-facts {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 22px; margin: 9px 0 0;
+  font-family: var(--mono); font-size: 12.5px; color: var(--ink);
+}
+.timeline .rel-label { font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.timeline .rel-thread { color: var(--accent-d); text-underline-offset: 3px; }
+
+/* --- Funding list (/grants) ------------------------------------------------ */
+
+/* The release timeline's markup with closing dates down the side: a month of
+   deadlines under one rule, then the rolling ones, then Closed, which is the
+   same list a shade quieter, each beside the full date it closed (its year
+   wraps under the day in the date column). The name, funder, note and the
+   page's sentence are a third party's text: an unbroken run wraps anywhere. */
+.grants .rel-when { color: var(--ink); }
+.grants .rel-dow { margin-right: 8px; }
+.grants p.grant-funder { margin: 3px 0 0; font-family: var(--mono); font-size: 12px; letter-spacing: .04em; color: var(--muted); overflow-wrap: anywhere; }
+.grants p.rel-note { overflow-wrap: anywhere; }
+.grants p.grant-quote { margin: 8px 0 0; font-size: 15px; line-height: 1.5; font-style: italic; color: var(--muted); overflow-wrap: anywhere; }
+.grants .grants-closed { margin-top: 44px; }
+.grants .grants-closed .rel-when time { font-size: 12px; }
+.grants .grants-closed .rel-title, .grants .grants-closed .rel-when { opacity: .62; }
+.grants .grants-closed p.rel-note { color: var(--muted); }
+
+/* --- Raw feed (/raw) ------------------------------------------------------- */
+
+/* A long numbered list of headline links, one or two lines each. The row's
+   number is the anchor an email links to, so a targeted row is marked and
+   clears the top of the window. */
+ol.raw-list { margin: 0; padding-left: 2.6em; }
+ol.raw-list li { margin: 0 0 12px; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; scroll-margin-top: 16px; }
+ol.raw-list li::marker { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+ol.raw-list li:target { background: var(--accent-tint); outline: 6px solid var(--accent-tint); }
+ol.raw-list a { color: var(--ink); text-decoration-color: var(--rule); text-underline-offset: 2px; }
+ol.raw-list a:hover { color: var(--accent); }
+.raw-src { color: var(--muted); font-size: 14px; }
+.raw-snip { display: block; color: var(--ink-soft); font-size: 15px; }
+
+/* --- Single issue view ---------------------------------------------------- */
+
+/* The edition itself (news list, quick takes, check-ins, vibes, lighter note)
+   is styled by issue.css — shared with the landing page's "Today's Issue"
+   section, which renders the same markup. Only the archive's own page chrome
+   (pager, caveat, back link) lives here. */
+
+.pager { display: flex; justify-content: space-between; gap: 14px; margin: 30px 0 8px; padding-top: 18px; border-top: 1px solid var(--rule); }
+.pager a, .pager span { font-size: 16px; max-width: 48%; color: var(--accent); }
+.pager .disabled { color: var(--faint); }
+/* One linked word a side since 2026-11-24 (no title or date under it). */
+.pager .dir { display: block; font-family: var(--mono); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); white-space: nowrap; }
+.pager .disabled .dir { color: var(--faint); }
+/* "Around this edition": the archive index's rows, a size down. */
+.nearby .month { margin-top: 26px; }
+.nearby ul.issues li { padding: 11px 0; }
+.nearby .issue-link { font-size: 17px; }
+.nearby li.current .issue-link { color: var(--muted); }
+
+/* `.caveat` lives in issue.css: the AI-generated disclosure must ride with a
+   rendered edition on EVERY surface, so it belongs with the shared styles the
+   landing page also links. */
+
+/* --- Raw-feed signup (bottom of /sources) --------------------------------- */
+
+.rawfeed .pill { color: var(--warn); background: var(--warn-bg); border: 1px solid var(--warn-line); }
+.rawfeed h2 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rawfeed .ack {
+  display: block; font-size: 15px; line-height: 1.5; color: var(--ink-soft);
+  background: var(--paper-2); border: 1px solid var(--rule-soft);
+  padding: 10px 14px; margin: 14px 0; cursor: pointer;
+}
+.rawfeed .ack input { margin-right: 8px; accent-color: var(--accent); }
+.rawfeed .row { display: flex; gap: 10px; flex-wrap: wrap; }
+.rawfeed input[type="email"] {
+  flex: 1 1 220px; font: inherit; font-size: 16px; color: var(--ink);
+  background: var(--raised); border: 1px solid var(--rule); border-radius: 0;
+  padding: 9px 12px;
+}
+/* --paper (not --paper-2): the disabled cue must be visible against the
+   enabled input's white — #fbfbfb vs #ffffff isn't. */
+.rawfeed input[type="email"]:disabled { background: var(--paper); color: var(--faint); }
+/* The wearable.integuide.com CTA: outlined ink box that fills on hover.
+   Type styling matches the landing page's button (index.html). */
+.rawfeed button {
+  font-family: var(--mono); font-weight: 600; font-size: 12px; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--ink); background: var(--raised); border: 2px solid var(--ink); border-radius: 0;
+  padding: 10px 16px; cursor: pointer; transition: background .15s, color .15s;
+}
+.rawfeed button:hover:not(:disabled) { background: var(--ink); color: var(--raised); }
+/* Filled grey, not just a lighter outline: this button starts disabled behind
+   the "I understand" checkbox, so unlocking must read at a glance. */
+.rawfeed button:disabled { color: var(--faint); background: var(--paper); border-color: var(--rule); cursor: not-allowed; }
+.rawfeed .msg { margin-top: 10px; font-size: 15px; min-height: 1.2em; }
+.rawfeed .msg.ok { color: var(--ok); }
+.rawfeed .msg.err { color: var(--err); }
+.rawfeed .msg.warn { color: var(--warn); }
+
+footer {
+  margin-top: 56px; padding-top: 18px; border-top: 1px solid var(--rule);
+  font-family: var(--mono); font-size: 12px; letter-spacing: .04em; line-height: 1.9; color: var(--faint); text-align: center;
+}
+footer a { color: var(--muted); text-decoration: none; }
+footer a:hover { color: var(--accent); }
+.backlink { display: inline-block; margin-top: 12px; font-family: var(--mono); font-size: 13px; letter-spacing: .04em; }
+
+/* --- Prose pages (/privacy, /terms, /connect — server/legal_routes.py,
+   server/mcp_routes.py) --------------------------------------------------- */
+
+.legal h1 {
+  font-family: var(--serif-d); font-optical-sizing: auto; font-weight: 600;
+  font-size: clamp(24px, 4.6vw, 30px); letter-spacing: -.015em; line-height: 1.15;
+  margin: 0 0 8px; color: var(--ink);
+}
+.legal h2 { margin: 28px 0 10px; }
+.legal h3 {
+  font-family: var(--mono); font-size: 12px; font-weight: 600; letter-spacing: .1em;
+  text-transform: uppercase; color: var(--ink-soft); margin: 20px 0 6px;
+}
+.legal p, .legal li { line-height: 1.6; }
+.legal ul { padding-left: 22px; }
+.legal li { margin: 0 0 6px; }
+.legal .muted { color: var(--muted); font-family: var(--mono); font-size: 12px; letter-spacing: .04em; }
+.legal code {
+  font-family: var(--mono); font-size: .86em; background: var(--paper-2);
+  border: 1px solid var(--rule-soft); padding: 1px 5px; overflow-wrap: anywhere;
+}
+/* A command wraps rather than scrolls: the wrap is visual only, so a
+   copy-paste still yields the one line. */
+.legal pre {
+  background: var(--paper-2); border: 1px solid var(--rule-soft); padding: 12px 14px;
+  margin: 8px 0 14px; font-size: 14px;
+}
+.legal pre code {
+  background: none; border: 0; padding: 0; font-size: inherit;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+
+/* --- Reader comments (templates.render_comments) --------------------------- */
+
+.comments h2 { display: flex; align-items: baseline; gap: 10px; }
+.comment-count { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .08em; }
+.comment-note, .comment-empty { color: var(--ink-soft); font-size: 16px; margin: 0 0 6px; }
+.comment-error { color: var(--err); font-size: 15px; margin: 0 0 12px; padding: 10px 12px; background: var(--accent-tint); }
+.comment-form { margin: 0 0 22px; padding-bottom: 20px; border-bottom: 1px solid var(--rule); }
+.comment-kept {
+  display: block; width: 100%; box-sizing: border-box; margin-top: 6px;
+  font: inherit; font-family: var(--serif); font-size: 15px; color: var(--ink);
+  background: var(--raised); border: 1px solid var(--rule); border-radius: 0; padding: 7px 10px;
+}
+.comment-kept { min-height: 5.5em; resize: vertical; line-height: 1.45; }
+.comment-rules { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+.comment-form button {
+  font-family: var(--mono); font-weight: 600; font-size: 12px; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--ink); background: var(--raised); border: 2px solid var(--ink); border-radius: 0;
+  padding: 11px 18px; cursor: pointer; transition: background .15s, color .15s;
+}
+.comment-form button:hover { background: var(--ink); color: var(--raised); }
+ol.comment-list { list-style: none; padding: 0; margin: 0; }
+ol.comment-list li.comment { padding: 14px 0; border-bottom: 1px solid var(--rule); }
+ol.comment-list li.comment:last-child { border-bottom: 0; }
+ol.comment-list li.comment:target { background: var(--warn-bg); }
+.comment-meta { margin: 0 0 6px; font-size: 15px; color: var(--ink); overflow-wrap: anywhere; }
+.comment-label { font-family: var(--mono); font-size: 10px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--accent-d); background: var(--accent-tint); padding: 2px 6px; margin-left: 6px; vertical-align: 1px; white-space: nowrap; }
+.comment-when { font-family: var(--mono); font-size: 11px; letter-spacing: .04em; color: var(--muted); margin-left: 6px; white-space: nowrap; }
+.comment-about { display: block; font-size: 14px; color: var(--muted); font-style: italic; margin-top: 2px; }
+.comment-body p { margin: 0 0 8px; font-size: 16px; line-height: 1.55; color: var(--ink-soft); overflow-wrap: anywhere; }
+.comment-body p:last-child { margin-bottom: 0; }
+.comment-hidden { margin: 0 0 6px; font-family: var(--mono); font-size: 11px; letter-spacing: .04em; color: var(--warn); }
+.comment-delete { margin: 6px 0 0; }
+.comment-delete button { font-family: var(--mono); font-size: 11px; letter-spacing: .06em; color: var(--muted); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+.comment-delete button:hover { color: var(--err); }
+
+/* Plainer comments and a small subscribe box (2026-11-23, the maintainer:
+   "small and plain"; "[email input] Subscribe" is enough). */
+.comment-form { margin: 0 0 18px; padding-bottom: 16px; }
+.comment-form input[type="text"], .comment-form textarea {
+  display: block; width: 100%; box-sizing: border-box; margin: 0 0 8px;
+  font: inherit; font-family: var(--serif); font-size: 15px; color: var(--ink);
+  background: var(--raised); border: 1px solid var(--rule); border-radius: 0; padding: 7px 10px;
+}
+.comment-form textarea { min-height: 5.5em; resize: vertical; line-height: 1.45; }
+.comment-form input[type="text"]:focus, .comment-form textarea:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
+.comment-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.comment-via { font-size: 13px; color: var(--muted); }
+.comment-guest { font-size: 13px; font-weight: 400; color: var(--muted); margin-left: 4px; }
+/* Shown only after a guest's post, which lands on #comment-held. */
+.comment-held { display: none; }
+.comment-held:target { display: block; }
+.comment-via a { color: var(--muted); }
+.comment-form button { padding: 7px 14px; font-size: 11px; }
+/* The small subscribe form (templates.subscribe_pitch: an edition page and
+   /releases), for a visitor who arrived from search or a shared link. */
+.mini-subscribe { margin: 22px 0; }
+.mini-subscribe form { display: flex; gap: 8px; max-width: 420px; }
+.mini-subscribe input[type="email"] {
+  flex: 1 1 200px; min-width: 0; font: inherit; font-size: 15px; color: var(--ink);
+  background: var(--raised); border: 1px solid var(--rule); border-radius: 0; padding: 7px 10px;
+}
+.mini-subscribe button {
+  font-family: var(--mono); font-weight: 600; font-size: 11px; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--ink); background: var(--raised); border: 2px solid var(--ink); border-radius: 0;
+  padding: 7px 14px; cursor: pointer;
+}
+.mini-subscribe button:hover { background: var(--ink); color: var(--raised); }
+.mini-subscribe .msg { font-size: 13px; margin: 6px 0 0; color: var(--muted); }
+.mini-subscribe .msg.err { color: var(--err); }
+.mini-subscribe .msg.ok { color: var(--ok); }
+.mini-subscribe .msg.warn { color: var(--warn); }

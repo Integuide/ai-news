@@ -1,0 +1,46 @@
+[Unit]
+Description=ai_news finalize ticks (every min 07:00-09:59, every 5 min to 15:55 Sydney — reply-to-send latency)
+
+[Timer]
+# Two cadences, Australia/Sydney, DST-aware. The tick cadence is one half of
+# the reply→send latency (the other half is REVIEW_REPLY_GRACE_MINUTES —
+# pipeline/review._review_deadline's reply-grace acceleration): a recorded
+# reply drops the deadline to reply + grace, and the next tick applies it via
+# the revise pass and broadcasts.
+#
+# EVERY MINUTE 07:00-09:59 — the review window, where the reviewer is actually
+# reading the preview and the tick wait is latency they feel; the 09:30:00 tick
+# is also the silent-morning send (REVIEW_NO_REPLY_DEADLINE_LOCAL_TIME, 09:30
+# since 2026-11-22; 09:00 from 2026-09-29). On 2026-09-05 a
+# reply at 08:20:51 set a deadline of 08:25:51; the 08:25:16 tick missed it by
+# 35 seconds and the digest waited for the 08:30 tick — 4m 23s of pure
+# waiting on top of the 12m 20s of actual work. At a 1-min cadence that reply
+# ships on the 08:26 tick. Idle ticks are ~2s CPU and a couple of DB reads (no
+# heartbeat ping, no LLM call), so the ~144 extra idle ticks a morning are
+# free — but they DO fire OnFailure on every tick when something is broken,
+# which is why notify_failure.py folds repeat alerts per unit
+# (ALERT_COOLDOWN_MINUTES). And a tick that fires mid-revise is skipped
+# quietly by the flock in ainews-finalize-catchup.service (-n -E 0), so the
+# faster cadence cannot stack passes on top of each other.
+OnCalendar=*-*-* 07..09:00/1 Australia/Sydney
+# EVERY 5 MIN 10:00-15:55 — past the primary's 10:00 sent-by check the
+# remaining job is the slow-morning safety net (a preview that overran, or a
+# late reply), where
+# minutes no longer matter. Ends mid-afternoon: a preview so late it misses
+# the last tick is stale enough that the normal next-morning catch-up (the
+# primary sweeps every elapsed in-review issue) is the better path.
+# NOTE the first tick of this cadence (10:00:00) lands in the same second as
+# ainews-finalize.timer's primary firing. The primary WAITS for the shared
+# flock (ainews-finalize.service, -w 300) precisely so this idle tick can't
+# displace it — with -n on both sides it did, 6 mornings out of 7 (2026-09-18).
+OnCalendar=*-*-* 10..15:00/5 Australia/Sydney
+# systemd's default AccuracySec is 1min — on a 1-min cadence that default
+# would swallow the whole gain. A tight window costs nothing on an always-on
+# droplet.
+AccuracySec=5s
+# Persistent so a reboot mid-morning still gets a tick immediately.
+Persistent=true
+# See ainews-preview.timer for the systemd >= 252 note on the timezone suffix.
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,32 @@
+[Unit]
+Description=ai_news daily digest run (ingest -> score -> assemble -> send)
+After=network.target
+# Email an alert if the daily run fails (crashes / exits non-zero). The
+# dead-man's-switch heartbeat (HEARTBEAT_URL) covers the run never firing at all.
+OnFailure=ainews-alert@%n.service
+# After a restore from backup this unit is skipped (never failed) until a
+# person removes the hold file (docs/offline-backup.md, "Restore"); every
+# reader send also refuses while it exists (ai_news/restore_hold.py), so
+# this is the second layer. Normally the file never exists.
+ConditionPathExists=!/etc/ainews-restore-hold
+
+[Service]
+Type=oneshot
+User=ainews
+Group=ainews
+WorkingDirectory=/home/ainews/mono/ai_news
+# --send broadcasts to all active subscribers. For a maintainer-preview-first
+# flow, split into two timers (see DEPLOY.md "Daily pipeline").
+ExecStart=/home/ainews/mono/ai_news/.venv/bin/python scripts/run_daily.py --send
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ainews-daily
+
+# Security hardening (matches ainews-web).
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

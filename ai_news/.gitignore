@@ -1,0 +1,21 @@
+# Local SQLite dev/test databases
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+ai_news_dev.db
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Env
+.env
+
+# Claude Code harness runtime state (machine-local session lock)
+.claude/scheduled_tasks.lock
+
+# Generated walkthrough transcripts (scripts/walkthrough_*.py write here; the
+# scripts themselves under scripts/ are tracked)
+scripts/output/
