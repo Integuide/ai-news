@@ -78,8 +78,8 @@ _TITLES = ["The lead story", "Second story", "Third story", "Fourth story"]
 
 
 def _edition(n_items=3, **issue_kw):
-    issue = Issue(run_date=date(2026, 11, 11), status=IssueStatus.ASSEMBLED,
-                  subject="Digest: The lead story, Second story", **issue_kw)
+    issue_kw.setdefault("subject", "Digest: The lead story, Second story")
+    issue = Issue(run_date=date(2026, 11, 11), status=IssueStatus.ASSEMBLED, **issue_kw)
     items = [
         Item(url=f"https://e.com/{i}", title=_TITLES[i], blurb="Why.", categories={})
         for i in range(n_items)
@@ -129,34 +129,114 @@ def test_preheader_never_repeats_a_subject_story_2026_11_24():
     text = _preheader(digest.render_issue_html(issue, items, "https://u/unsub"))
     assert text == (
         "Also: Superintelligence is Arriving · Human empowerment in a few fake "
-        "graphs · 1 release"
+        "graphs · GLM-5.4"
     )
     assert "Huang" not in text and "perplexity" not in text
 
 
-def test_preheader_adds_section_counts_after_the_headlines():
+def _x_card(name, handle, n=1):
+    return {"title": "t", "url": f"https://x.com/{handle}/status/{n}", "quote": "q",
+            "author": f"@{handle}", "author_name": name}
+
+
+def test_preheader_names_what_the_sections_hold_never_counts_2026_12_14():
+    """The 14 December 2026 edition as it went out: one story, named by the
+    subject, so the line was counts alone ("Also: 1 release · 6 quick takes ·
+    30 Days On · Six Months On"). The maintainer asked for "other stories
+    headings or quick takes ... not a list of the number of items"."""
+    issue = Issue(
+        run_date=date(2026, 12, 14), status=IssueStatus.SENT,
+        subject="Digest: Eli Tyre on why human values would splinter even without AI",
+        releases=[{"name": "MiniMax Internal Model (MIM)",
+                   "url": "https://www.minimax.cn/news/mim", "note": "n"}],
+        funding=[
+            {"name": "AIM Safety Fellowship", "url": "https://aim.example/apply", "why": "new"},
+            {"name": "MATS Summer 2027", "url": "https://mats.example/apply", "why": "new"},
+        ],
+        quick_takes=[
+            _x_card("Charles Foster", "CFGeek", 1), _x_card("Oz Amram", "OzAmram", 2),
+            _x_card("Daniel Kokotajlo", "DKokotajlo", 3),
+            _x_card("Charbel-Raphaël Segerie", "CRSegerie", 4),
+            _x_card("Elliot Glazer", "ElliotGlazer", 5),
+            _x_card("Eliezer Yudkowsky (alt)", "allTheYud", 6),
+        ],
+        checkins=[{"label": label, "items": [
+            {"title": "Old story", "url": "https://e.com/old", "update": "Since then."}]}
+            for label in ("30 Days On", "Six Months On")],
+    )
+    items = [Item(url="https://www.lesswrong.com/posts/x", blurb="Why.", categories={},
+                  title="The fragility of value is a problem of all transhumanism, "
+                        "not just a problem of aligning a superintelligence")]
+    text = _preheader(digest.render_issue_html(issue, items, "https://u/unsub"))
+    assert text == (
+        "Also: Quick takes from Charles Foster, Oz Amram, Daniel Kokotajlo and more · "
+        "MiniMax Internal Model (MIM) · AIM Safety Fellowship"
+    )
+    assert len(text) <= digest.PREHEADER_MAX_CHARS
+    assert not any(ch.isdigit() for ch in text.replace("2027", ""))
+
+
+def test_preheader_order_stories_takes_releases_icymi_funding_checkins():
     issue, items = _edition(
         3,
         releases=[{"name": "Model A", "url": "https://lab.example/a", "note": "n"}],
-        quick_takes=[
-            {"title": "t", "url": f"https://x.com/a/status/{i}", "quote": "q"}
-            for i in range(5)
-        ],
+        quick_takes=[_x_card("Jane Roe", "janeroe")],
+        icymi=[{"title": "An older piece", "url": "https://old.example/p", "blurb": "b"}],
+        funding=[{"name": "A Fellowship", "url": "https://f.example/", "why": "new"}],
         checkins=[{"label": "30 Days On", "items": [
             {"title": "Old story", "url": "https://e.com/old", "update": "Since then."}]}],
     )
     html = digest.render_issue_html(issue, items, "https://u/unsub")
     assert _preheader(html) == (
-        "Also: Third story · 1 release · 5 quick takes · 30 Days On"
+        "Also: Third story · Quick take from Jane Roe · Model A · An older piece"
+        " · A Fellowship · 30 Days On"
     )
 
 
-@pytest.mark.parametrize("n_items", [1, 2])
-def test_preheader_with_every_story_in_the_subject_is_the_section_counts(n_items):
+@pytest.mark.parametrize("cards,expected", [
+    # One card: singular.
+    ([("Jane Roe", "janeroe", 1)], "Quick take from Jane Roe"),
+    # Two authors, both named: "A and B".
+    ([("Jane Roe", "janeroe", 1), ("Sam Poe", "sampoe", 2)],
+     "Quick takes from Jane Roe and Sam Poe"),
+    # Two cards from one author name them once.
+    ([("Jane Roe", "janeroe", 1), ("Jane Roe", "janeroe", 2)], "Quick takes from Jane Roe"),
+    # More authors than PREHEADER_QUICK_TAKE_NAMES: the first three, "and more".
+    ([(f"Person {c}", f"p{c}", i) for i, c in enumerate("ABCD")],
+     "Quick takes from Person A, Person B, Person C and more"),
+])
+def test_preheader_names_who_wrote_the_quick_takes(cards, expected):
+    issue, items = _edition(2, quick_takes=[_x_card(*c) for c in cards])
+    assert _preheader(digest.render_issue_html(issue, items)) == f"Also: {expected}"
+
+
+def test_preheader_quick_takes_handle_when_no_name_and_more_for_a_nameless_card():
+    issue, items = _edition(2, quick_takes=[
+        {"title": "t", "url": "https://x.com/someone/status/1", "quote": "q",
+         "author": "@someone"},
+        {"title": "t", "url": "https://example.org/post", "quote": "q"},
+    ])
+    assert _preheader(digest.render_issue_html(issue, items)) == (
+        "Also: Quick takes from @someone and more"
+    )
+
+
+def test_preheader_skips_a_release_that_is_a_story_or_in_the_subject():
+    """A release shares the day with its own story (the 13 Dec Inkling 2 Mini
+    Base line linked the story's page), and the subject can name it (12 Dec,
+    "GPT-6.3 Astra ships"): either way the preview would say it twice."""
     issue, items = _edition(
-        n_items, quick_takes=[{"title": "t", "url": "https://x.com/a/status/1", "quote": "q"}],
+        2,
+        subject="Digest: The lead story, GPT-6.3 Astra ships",
+        releases=[
+            {"name": "Inkling 2 Mini Base", "url": "https://www.e.com/1/", "note": "n"},
+            {"name": "GPT-6.3 Astra", "url": "https://openai.example/astra", "note": "n"},
+            {"name": "Gemini Transcribe 1", "url": "https://g.example/t", "note": "n"},
+            # Two posts announcing one model: two lines, one name.
+            {"name": "Gemini Transcribe 1", "url": "https://x.com/g/status/5", "note": "n"},
+        ],
     )
-    assert _preheader(digest.render_issue_html(issue, items)) == "Also: 1 quick take"
+    assert _preheader(digest.render_issue_html(issue, items)) == "Also: Gemini Transcribe 1"
 
 
 @pytest.mark.parametrize("n_items", [1, 2])
@@ -168,18 +248,29 @@ def test_no_preheader_when_there_is_nothing_to_add(n_items):
     assert _preheader(digest.render_issue_html(issue, [], "https://u/unsub")) is None
 
 
-def test_preheader_is_cut_at_a_word():
-    issue, items = _edition(4)
+def test_preheader_stops_at_a_whole_entry():
+    """Every entry is taken whole or not at all; one that doesn't fit gives
+    way to a later one that does."""
+    issue, items = _edition(4, quick_takes=[_x_card("Jane Roe", "janeroe")])
     items.append(Item(url="https://e.com/4", title="Fifth story", blurb="Why.",
                       categories={}))
-    for it in items[2:]:
-        it.title = "A fairly long headline about one more development in AI policy today"
+    for n, it in enumerate(items[2:], 3):
+        it.title = f"A fairly long headline about one more development in AI policy, part {n}"
+    text = _preheader(digest.render_issue_html(issue, items))
+    # Story 3 fits; stories 4 and 5 don't, so the quick takes take the room.
+    assert text == f"Also: {items[2].title} · Quick take from Jane Roe"
+    assert len(text) <= digest.PREHEADER_MAX_CHARS
+    assert not text.endswith("…")
+
+
+def test_preheader_cuts_at_a_word_only_when_nothing_fits_whole():
+    issue, items = _edition(3)
+    items[2].title = " ".join(["headline"] * 30)
     text = _preheader(digest.render_issue_html(issue, items))
     assert len(text) <= digest.PREHEADER_MAX_CHARS
     assert text.endswith("…")
-    # Cut between words: what's left is a prefix made of whole words.
-    full = "Also: " + " · ".join(it.title for it in items[2:])
     kept = text[:-1]
+    full = "Also: " + items[2].title
     assert full.startswith(kept) and full[len(kept)] == " "
 
 

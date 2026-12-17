@@ -67,3 +67,16 @@ def test_privacy_names_the_speech_engine_the_podcast_sends_text_to():
     assert "<strong>ElevenLabs</strong>" in PRIVACY_HTML
     assert feed.FEED_PATH == "/podcast.xml"
     assert "the podcast" in TERMS_HTML
+
+
+def test_privacy_says_the_comment_email_outlives_the_comment():
+    """Each comment is emailed to ``MAINTAINER_EMAIL`` (``comment_mail.py``,
+    #1214), and deleting the comment leaves that email in the mailbox. So the
+    Comments bullet under "How long we keep it" must say a copy stays in our
+    mailbox, and the processor list must name the mailbox's host (Google;
+    /check-legal 2026-12-11, findings 1 and 2). Only the facts are pinned, so
+    the sentences around them can be reworded."""
+    bullet = re.search(r"<li>Comments:(.*?)</li>", PRIVACY_HTML, re.DOTALL)
+    assert bullet, "/privacy has no Comments retention bullet"
+    assert "mailbox" in bullet.group(1)
+    assert "<strong>Google</strong>" in PRIVACY_HTML

@@ -1599,7 +1599,24 @@ def _checkin_quiet_link_html(ci: dict) -> str:
 # with a hidden line naming what ELSE is in the edition, built from the stored
 # edition alone (no model call), followed by zero-width padding so a client
 # with room left doesn't pull the <h1> in after it.
-PREHEADER_MAX_CHARS = 150
+#
+# It names things, never counts them. Until 2026-12-14 it ended in section
+# counts ("1 release · 6 quick takes · 30 Days On"), and once editions settled
+# at one or two stories, both named by the subject, most mornings it was those
+# counts alone. The maintainer, that morning: "This 'also' line should be other
+# stories headings or quick takes, if possible, not a list of the number of
+# items (which the reader doesn't really care about)". So it now holds, best
+# first: the stories the subject doesn't name, who wrote the quick takes, the
+# releases' names, then on a thin day the ICYMI headline, the funding lines'
+# names and the check-ins' labels.
+#
+# A phone shows 90 to 140 characters of it; the client cuts the rest itself, so
+# the best goes first, and the line we build stops at the last whole entry that
+# fits in PREHEADER_MAX_CHARS, never inside a headline or a name.
+PREHEADER_MAX_CHARS = 140
+# Who wrote the quick takes: at most this many names, in card order.
+PREHEADER_QUICK_TAKE_NAMES = 3
+_PREHEADER_SEP = " · "
 # The subject names the edition's top two stories on every path that writes
 # one: the editor's "Digest: <top story>, <second story>" at assembly, revise
 # and correction (llm/prompts.py), and provider.grounded_subject wherever that
@@ -1618,34 +1635,107 @@ _PREHEADER_STYLE = (
 _PREHEADER_PAD = "&#847;&zwnj;&nbsp;" * 100
 
 
-def _preheader_text(issue: Issue, items: list[Item]) -> str:
-    """The preview line: the headlines the subject doesn't name (every story
-    after the first ``SUBJECT_STORIES``), then what the sections under the
-    news hold ("Also: C · D · 1 release · 5 quick takes · 30 Days On"), cut
-    at a word. "" when the subject already names every story and no section
-    is counted: the client's own fallback (the subject, then the lead) is
-    then all it has. The counted sections are the ones most editions carry; the
-    rare ICYMI section and the Vibes column (every edition has one) are left
-    out.
-    """
-    parts: list[str] = []
+def _page(url: str | None) -> str:
+    """A URL compared as a page: host without ``www.``, path without its
+    trailing slash, query kept. Enough to tell a release line from the story
+    that announced it, which link the same page."""
+    p = urlparse((url or "").strip())
+    host = p.netloc.lower().removeprefix("www.")
+    return f"{host}{p.path.rstrip('/')}" + (f"?{p.query}" if p.query else "")
+
+
+def _quick_take_name(qt: dict) -> str:
+    """Who a card quotes, as its attribution line names them: the X display
+    name we hold, else the byline (an ``@handle``, or "First et al."); ""
+    when the card names nobody."""
+    item = _quick_take_item(qt)
+    return x_author_name(item) or (_short_author(item.author) if item.author else "")
+
+
+def _quick_takes_forms(names: list[str], cards: int, unnamed: bool) -> list[str]:
+    """The quick takes as one preview entry, longest form first: "Quick takes
+    from A, B and C", then two names, then one. "and more" when the form
+    leaves out a card's author (or a card names nobody)."""
+    lead = "Quick take from " if cards == 1 else "Quick takes from "
+    forms = []
+    for k in range(min(len(names), PREHEADER_QUICK_TAKE_NAMES), 0, -1):
+        shown = names[:k]
+        if k < len(names) or unnamed:
+            body = ", ".join(shown) + " and more"
+        elif k == 1:
+            body = shown[0]
+        else:
+            body = ", ".join(shown[:-1]) + " and " + shown[-1]
+        forms.append(lead + body)
+    return forms
+
+
+def _preheader_entries(issue: Issue, items: list[Item]) -> list[list[str]]:
+    """What the preview line may name, best first; each entry is its forms,
+    longest first (only the quick takes have more than one). Whitespace is
+    collapsed, a URL-titled row (a page we couldn't read) is skipped, and
+    nothing is named twice."""
+    entries: list[list[str]] = []
+    seen: set[str] = set()
+
+    def add(text: str | None) -> None:
+        text = " ".join((text or "").split())
+        if (text and not text.lower().startswith(("http://", "https://"))
+                and text.casefold() not in seen):
+            seen.add(text.casefold())
+            entries.append([text])
+
     for it in items[SUBJECT_STORIES:]:
-        title = " ".join((it.title or "").split())
-        # A page we couldn't read is titled by its URL; not preview material.
-        if title and not title.lower().startswith(("http://", "https://")):
-            parts.append(title)
-    n = len(_issue_releases(issue))
-    if n:
-        parts.append(f"{n} release" + ("s" if n != 1 else ""))
-    n = len(_issue_quick_takes(issue))
-    if n:
-        parts.append(f"{n} quick take" + ("s" if n != 1 else ""))
-    parts += [_checkin_label(c) for c in _issue_checkins(issue)]
-    if not parts:
+        add(it.title)
+    card_names = [" ".join(_quick_take_name(qt).split()) for qt in _issue_quick_takes(issue)]
+    names: list[str] = []
+    for name in card_names:
+        if name and name.casefold() not in {n.casefold() for n in names}:
+            names.append(name)
+    if names:
+        entries.append(_quick_takes_forms(names, len(card_names), "" in card_names))
+    # A release that is one of today's stories (the same page), or that the
+    # subject already names, would say the same thing twice.
+    story_pages = {_page(it.url) for it in items}
+    subject = issue.subject or ""
+    for e in _issue_releases(issue):
+        name = (e.get("name") or "").strip()
+        if _page(e["url"]) in story_pages or (
+            name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", subject, re.IGNORECASE)
+        ):
+            continue
+        add(name)
+    for e in _issue_icymi(issue):
+        add(e.get("title"))
+    new, closing = split_funding(_issue_funding(issue))
+    for e in [*new, *closing]:
+        add(e["name"])
+    for c in _issue_checkins(issue):
+        add(_checkin_label(c))
+    return entries
+
+
+def _preheader_text(issue: Issue, items: list[Item]) -> str:
+    """The preview line: "Also: " and the entries ``_preheader_entries``
+    lists, joined by " · ", each taken whole in its longest form that still
+    fits ``PREHEADER_MAX_CHARS`` (one that doesn't fit is passed over for the
+    next). Only when no entry fits whole is the first one cut, at a word,
+    with "…". "" when there is nothing to name: the client's own fallback (the
+    subject, then the lead) is then all it has. The Vibes column (every
+    edition has one, untitled) is left out."""
+    entries = _preheader_entries(issue, items)
+    if not entries:
         return ""
-    line = ("Also: " if items else "") + " · ".join(parts)
-    if len(line) > PREHEADER_MAX_CHARS:
-        cut = line[: PREHEADER_MAX_CHARS - 1].rsplit(" ", 1)[0]
+    lead = "Also: " if items else ""
+    line = lead
+    for forms in entries:
+        sep = _PREHEADER_SEP if line != lead else ""
+        for form in forms:
+            if len(line) + len(sep) + len(form) <= PREHEADER_MAX_CHARS:
+                line += sep + form
+                break
+    if line == lead:
+        cut = (lead + entries[0][-1])[: PREHEADER_MAX_CHARS - 1].rsplit(" ", 1)[0]
         line = cut.rstrip(" ·,;:—–-") + "…"
     return line
 

@@ -35,8 +35,13 @@ comment stores, who sees it, how its link is kept out of the request logs and
 what happens to it when the subscriber leaves or is deleted
 (``models.CommentAuthor`` / ``Comment``, ``ai_news/comments.py``: the token
 rides in the URL fragment and in POST bodies only; both tables cascade from
-the subscriber row), and how long a deleted record stays in the offline
-backup (repo-root ``scripts/prod_backup.py``: the whole database, encrypted,
+the subscriber row), the copy of each comment emailed to the maintainer,
+which deleting the comment leaves in his mailbox (``comment_mail.py``: one
+the spam check calls spam, or one hidden on the panel first, is only
+counted), who hosts that mailbox (Google, for ``CONTACT`` and for
+production's ``MAINTAINER_EMAIL``: DNS and production settings, outside
+this repo; checked 2026-12-16), and how long a deleted record stays in the
+offline backup (repo-root ``scripts/prod_backup.py``: the whole database, encrypted,
 ``DEFAULT_KEEP`` sets on the maintainer's drive and laptop; the monthly
 cadence is the runbook's, ``docs/offline-backup.md``, not a timer).
 The weekly ``/check-legal`` run (mono-root ``integuide-check-legal.yml``)
@@ -61,7 +66,7 @@ router = APIRouter()
 
 # Each page's "Last updated" line; bump a page's own date with any change of
 # substance to it (one shared date made /privacy claim the terms' changes).
-PRIVACY_UPDATED = "27 November 2026"
+PRIVACY_UPDATED = "16 December 2026"
 TERMS_UPDATED = "27 November 2026"
 CONTACT = "admin@integuide.com"
 
@@ -202,6 +207,8 @@ privacy policies.</p>
 <li><strong>Mailgun</strong> delivers our email, so it processes subscribers'
 and featured authors' addresses and the emails we send.</li>
 <li><strong>DigitalOcean</strong> hosts our servers and database.</li>
+<li><strong>Google</strong> hosts our mailbox, so it handles the messages you
+send us and the emails our site sends us.</li>
 <li><strong>Anthropic</strong> runs the AI model who looks up featured
 authors' published contact addresses and reads the notes we approve, so they
 handle the authors' names and addresses and the pieces the authors wrote.
@@ -233,7 +240,10 @@ your comments stay up, and you can still delete them with the link in the
 email of the edition you commented on. If you ask us to delete your
 subscriber record, your name and your comments are deleted with it. A comment
 we hide stays stored, out of view, until it's deleted. When your last comment
-goes, so does your name, unless we've stopped that subscription commenting.</li>
+goes, so does your name, unless we've stopped that subscription commenting.
+We also email ourselves a copy of each new comment, with the name on it,
+unless the spam check flags it. Deleting the comment doesn't delete that
+email, which stays in our mailbox until we delete it there.</li>
 <li>Server logs: 14 days for the request logs; up to a year for the
 application's own log, where we shorten addresses as described above.</li>
 <li>Edition notifications: until they expire (at most 30 days unless

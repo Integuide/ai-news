@@ -921,8 +921,9 @@ def test_quick_takes_render_between_news_and_closers():
     assert "— @researcher via X" in text
     assert "https://x.com/researcher/status/9" in text
     assert "Why this matters." in text
-    # HTML: a blockquote card per take, hrefs gated + escaped.
-    assert html.index("Other news") < html.index("Quick takes") < html.index("Claude")
+    # HTML: a blockquote card per take, hrefs gated + escaped. The section
+    # heading, not the inbox preview line above it ("Quick takes from @lab").
+    assert html.index("Other news") < html.index(">Quick takes</h2>") < html.index("Claude")
     assert html.count("<blockquote") == 2
     assert "“Evals are saturating fast.”" in html
     assert '<a href="https://x.com/researcher/status/9"' in html

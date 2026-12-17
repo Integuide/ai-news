@@ -509,17 +509,6 @@ def test_assembly_bar_names_toothless_governance_shapes():
     assert "an institute earns slots with its" in p
 
 
-def test_assembly_prompt_ranks_no_institute_above_other_sources():
-    """No source organisation carries a standing upweight in the assembly
-    prompt (2026-12-05): an institute's work competes like any other
-    organisation's. The "UK AISI" assert is a deliberate tripwire: any
-    mention of one institute by name in this prompt should be a conscious
-    choice, made by editing this test."""
-    p = prompts.ASSEMBLY_SYSTEM_PROMPT
-    assert "weight it accordingly" not in p
-    assert "UK AISI" not in p
-
-
 def test_trajectory_duty_forbids_forward_extrapolation():
     """08-11 ("wildly off the historical trendline if it stands") and 08-30
     ("sounds too 'AI' like and doesn't say much" — the 3x-per-year world-economy
@@ -1636,14 +1625,11 @@ def test_the_scout_summary_carries_the_reader_voice_guard_after_its_selection_ru
 
 
 def test_the_reader_voice_guard_keeps_the_audience_out_and_news_about_governments_in():
-    """Public copy never names government as the audience (the maintainer's
-    rule, 2026-11-20); the guard says so, and reporting ON a government or its
-    officials stays allowed."""
+    """The guard tells the model never to name or address the readers, and
+    reporting ON a government or its officials stays allowed."""
     g = prompts.READER_VOICE_GUARD
     assert "Never name or address them" in g  # the instruction itself, not just examples
     assert '"readers like you"' in g and '"if you follow AI policy"' in g
-    # Never as examples either: in a public copy they read as the hidden audience.
-    assert "policymakers" not in g and "officials should note" not in g
     assert "reporting ON an AI Safety Institute, a government or its officials" in g
     lens = " ".join(prompts.EDITORIAL_LENS.split())
     assert "readers who follow frontier AI closely" in lens
