@@ -127,6 +127,11 @@ X_ACCOUNTS: list[tuple[str, str]] = [
     ("repligate", "Janus"),                  # model behaviour + welfare commentary
     ("Sauers_", "Sauers"),                   # small experiments on what models
                                              # do and prefer
+    # Pseudonymous; "Jai" is the account's own display name and no
+    # affiliation is claimed. Reads originals and quotes only
+    # (X_ACCOUNT_CONFIG below): how much the account replies is not measured.
+    ("Laneless_", "Jai"),                    # alignment arguments + commentary
+                                             # on lab safety decisions
     # Frontier-lab leadership — CEOs / CTOs of the major labs & compute companies
     # (verified Jun 2026). Anthropic CTO Rahul Patil, NVIDIA CEO Jensen Huang, and
     # NVIDIA CTO Michael Kagan have no public X account, so they're absent here.
@@ -196,6 +201,7 @@ X_ORG_ACCOUNTS: list[tuple[str, str]] = [
 X_ACCOUNT_CONFIG: dict[str, dict[str, str]] = {
     "repligate": {"exclude": "replies,retweets"},
     "AndrewCurran_": {"exclude": "replies,retweets"},
+    "Laneless_": {"exclude": "replies,retweets"},
 }
 
 # Seeded disabled — adversarial source (see module docstring / sources.md).

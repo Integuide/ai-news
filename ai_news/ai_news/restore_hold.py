@@ -7,8 +7,8 @@ complained after the copy was made. The operator creates this file before
 anything else on the new box and removes it by hand once those readers are
 settled (mono root ``docs/offline-backup.md``, "Restore"). No code removes it.
 
-Every function that mails anyone other than the maintainer or the one person
-who just asked calls :func:`refuse_while_held` before its first email:
+Every function that mails anyone other than the maintainer (or our contact
+inbox, ``CONTACT_EMAIL``) or the one person who just asked calls :func:`refuse_while_held` before its first email:
 ``digest.send_issue`` (the edition, test sends included), ``raw_feed.
 send_raw_feed``, ``reconfirm.send_reconfirmation`` and the author notes' send.
 ``tests/test_restore_hold.py`` walks every ``send`` call in the code and fails

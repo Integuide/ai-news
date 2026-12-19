@@ -53,7 +53,7 @@ from sqlalchemy import and_, asc, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from ai_news import archive_search, config, funding
+from ai_news import archive_search, config, funding, funding_filter
 from ai_news.db import get_session
 from ai_news.digest import (
     AI_CAVEAT,
@@ -327,23 +327,32 @@ _GRANTS_DESCRIPTION = (
 
 
 @router.api_route(templates.FUNDING_PATH, methods=["GET", "HEAD"], response_class=HTMLResponse)
-async def grants(session: AsyncSession = Depends(get_session, scope="function")):
+async def grants(
+    session: AsyncSession = Depends(get_session, scope="function"),
+    q: Annotated[str | None, Query()] = None,
+    kind: Annotated[str | None, Query()] = None,
+    sort: Annotated[str | None, Query()] = None,
+):
     """Every opportunity a visible edition has listed under "Funding and
     Fellowships", open ones by closing date and closed ones underneath
     (``funding.public_rows``, which reads through ``visibility``'s rule and
-    never returns a dismissed row; ``templates.render_grants_page``). Unlike
-    an edition, this reads the table, so a date a later read moved shows its
-    new value here (docs/funding.md). Part of the archive (its nav item is
-    Archive)."""
+    never returns a dismissed row; ``templates.render_grants_page``), or those
+    that answer a search and a type, in the order asked for (``funding_filter``;
+    an unknown value is the default, never a 422). Unlike an edition, this reads the table, so a
+    date a later read moved shows its new value here (docs/funding.md). Part
+    of the archive (its nav item is Archive)."""
+    filters = funding_filter.parse(q, kind, sort)
     open_rows, closed_rows = await funding.public_rows(session)
     return HTMLResponse(
         templates.page_shell(
             "Funding and Fellowships · Integuide AI News",
-            templates.render_grants_page(open_rows, closed_rows),
+            templates.render_grants_page(open_rows, closed_rows, filters),
             description=_GRANTS_DESCRIPTION,
             active="archive",
             canonical=f"{config.APP_BASE_URL}{templates.FUNDING_PATH}",
-        )
+        ),
+        # The whole list in its own order is the page to index, not each view of it.
+        headers={"X-Robots-Tag": "noindex"} if filters else None,
     )
 
 

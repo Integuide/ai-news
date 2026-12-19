@@ -54,6 +54,7 @@ from datetime import date, timedelta
 
 from ai_news.digest import (
     FUNDING_HEADING,
+    IMAGE_TEXT_LABEL,
     _checkin_items,
     _checkin_label,
     _checkin_story_title,
@@ -68,6 +69,7 @@ from ai_news.digest import (
     _issue_quick_takes,
     _lighter_side_item,
     _quick_take_attribution,
+    card_image_text,
     funding_tail,
     split_funding,
 )
@@ -672,12 +674,19 @@ def build_edition_doc(issue, items) -> EditionDoc:
 
     for qt in _issue_quick_takes(issue):
         quote = _clean_joined(qt.get("quote") or qt.get("title"))
+        # The words the card shows from its post's picture, under the quote
+        # as the card has them (the heading stays the quote: the result
+        # row's jump link finds it on the page).
+        image_text = _clean_joined(card_image_text(qt))
+        body = " ".join(p for p in (
+            f"{IMAGE_TEXT_LABEL} {image_text}" if image_text else "",
+            _clean(qt.get("blurb"))) if p)
         # The attribution exactly as the card renders it (author, affiliation,
         # site), minus its leading dash.
         who = _clean(_quick_take_attribution(qt)).lstrip("— ").strip()
-        if quote or qt.get("blurb"):
+        if quote or body:
             passages.append(Passage(
-                "take", "Quick Take", quote, _clean(qt.get("blurb")), who, qt.get("url"),
+                "take", "Quick Take", quote, body, who, qt.get("url"),
             ))
 
     for e in _issue_icymi(issue):

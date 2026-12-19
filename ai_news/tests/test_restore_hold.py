@@ -19,8 +19,10 @@ ROOT = Path(__file__).resolve().parent.parent
 HELD_PATH = "/etc/ainews-restore-hold"
 
 # Every mail send must call refuse_while_held in its own function, unless it
-# goes only to the maintainer or to the one person who just asked.
-MAINTAINER = {"config.REVIEW_EMAIL", "config.ALERT_EMAIL", "config.MAINTAINER_EMAIL"}
+# goes only to the maintainer (our contact inbox included) or to the one
+# person who just asked.
+MAINTAINER = {"config.REVIEW_EMAIL", "config.ALERT_EMAIL", "config.MAINTAINER_EMAIL",
+              "config.CONTACT_EMAIL"}
 ASKER_ONLY = {
     # The address typed into the signup form a moment ago, nobody else.
     "server/routes.py::_send_welcome",

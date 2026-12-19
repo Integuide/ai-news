@@ -647,6 +647,18 @@ def test_sam_mccandlish_is_a_followed_account():
     assert "x_sam_mccandlish" not in X_RETIRED_SOURCE_KEYS
 
 
+def test_laneless_is_followed_as_originals_and_quotes_only():
+    """Added by the 2026-12-18 retro at the third-post bar. The post the
+    maintainer asked for "in full" on 12-16 was a quote post, so quotes stay
+    in the read; replies are left out because their volume was not measured
+    and billing is per post returned."""
+    from ai_news.sources.x_seed import X_ACCOUNT_CONFIG
+
+    assert ("Laneless_", "Jai") in X_ACCOUNTS
+    assert "x_laneless_" not in X_RETIRED_SOURCE_KEYS
+    assert X_ACCOUNT_CONFIG["Laneless_"] == {"exclude": "replies,retweets"}
+
+
 async def test_retired_x_sources_are_force_disabled(session):
     """A previously-seeded handle that's since been removed gets disabled."""
     lingering = Source(

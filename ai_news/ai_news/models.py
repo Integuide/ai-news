@@ -1453,13 +1453,23 @@ class FundingOpportunity(UUIDMixin, TimestampMixin, Base):
         DateTime(timezone=True), nullable=True
     )
     deadline_history: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # What one award is worth, how long it runs and where, as our code read
+    # them from the page (migration 0044; ``funding.find_facts``): "$20k–$200k",
+    # "Up to 3 months", "London, remote". NULL: the page gave none we could read.
+    size: Mapped[str | None] = mapped_column(Text, nullable=True)
+    length: Mapped[str | None] = mapped_column(Text, nullable=True)
+    place: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # {fact: [the page's sentences it was read from]}; {} when a read looked
+    # and found none. NULL only until a read has looked (``funding.facts_due``).
+    fact_quotes: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class FundingLead(UUIDMixin, Base):
     """A URL that might describe an opportunity, and what reading it found
     (migration 0042; ``ai_news/funding.py``). The seen-set: a URL whose
     ``url_key`` is here is not read again, except as ``funding.lead_is_due``
-    says (an unreadable one up to 3 attempts; a closed or unclear one after
+    says (an unreadable one up to 3 attempts, then one fresh try each time it
+    turns up again ``FUNDING_RECHECK_DAYS`` on; a closed or unclear one after
     ``FUNDING_LEAD_RETRY_DAYS``; a ``pending`` one, found but not yet read)."""
 
     __tablename__ = "funding_leads"

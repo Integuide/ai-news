@@ -109,6 +109,24 @@ def test_home_page_copy_says_what_is_true_all_year():
     assert "this morning" not in page
 
 
+def test_both_site_footers_link_the_open_source_copy():
+    """The maintainer's sentence (2026-12-17) closes the footer of the home page
+    and of every other page, under the credit line, and its link opens in a new
+    tab like every link that leaves the site. index.html holds its copy by
+    hand, so this keeps the two equal."""
+    assert templates.OPEN_SOURCE_FOOTER_HTML == (
+        'Integuide AI News is open source, <a href="https://github.com/Integuide/ai-news" '
+        'target="_blank" rel="noopener noreferrer" style="white-space:nowrap">'
+        'view the repo on GitHub</a>.'
+    )
+    shell = templates.page_shell("T", "<p>x</p>")
+    for name, doc in (("page_shell", shell), ("index.html", _index_html())):
+        footer = doc[doc.index("<footer"):doc.index("</footer>")]
+        assert footer.count(templates.OPEN_SOURCE_FOOTER_HTML) == 1, name
+        assert footer.index("Built and maintained by") < footer.index(templates.OPEN_SOURCE_FOOTER_HTML), name
+        assert footer.count("github.com/Integuide/ai-news") == 1, name
+
+
 def _issue(subject, run_date=None, **kw):
     from datetime import date
 

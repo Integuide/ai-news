@@ -546,13 +546,21 @@ async def _apply_patches(
                      or qt.get("title") or qt.get("url"))
             if p.get("remove"):
                 changes.append(_removed(
-                    CARD, qt["url"], label, {"quote": qt.get("quote"), "blurb": qt.get("blurb")}))
+                    CARD, qt["url"], label, {"quote": qt.get("quote"), "blurb": qt.get("blurb"),
+                                             **({"image_text": qt["image_text"]}
+                                                if qt.get("image_text") else {})}))
                 continue
             card = dict(qt)
             if "blurb" in p and p["blurb"] != (qt.get("blurb") or ""):
                 changes.append(_edited(CARD, "note", label, qt.get("blurb"), p["blurb"],
                                        url=qt.get("url")))
                 card["blurb"] = p["blurb"]
+            if "image_text" in p and qt.get("image_text"):
+                # Only ever taken off (``_cleared``): the words are the
+                # poster's, as the editor read them off the picture.
+                changes.append(_edited(CARD, "text from the image", label,
+                                       qt.get("image_text"), "", url=qt.get("url")))
+                card.pop("image_text", None)
             if p.get("excerpt"):
                 # A cut of the quote AS PUBLISHED: the card can only show
                 # fewer of the author's words, never other words.

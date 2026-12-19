@@ -18,21 +18,26 @@ from __future__ import annotations
 import hashlib
 import html
 import re
+from dataclasses import asdict, replace
 from datetime import date
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from server import STATIC_DIR
 
-from ai_news import archive_search, config, funding, raw_feed
+from ai_news import archive_search, config, funding, funding_filter, raw_feed
 from ai_news.audio import feed as podcast_feed
 from ai_news.digest import (
     AI_CAVEAT,
+    OPEN_SOURCE_LEAD,
+    OPEN_SOURCE_LINK_TEXT,
+    OPEN_SOURCE_URL,
     CHECKIN_HEADING_PREFIX,
     CHECKIN_QUIET_HEADING,
     CHECKIN_SIGNIFICANT_HEADING,
     FUNDING_CLOSING_LABEL,
     FUNDING_HEADING,
+    FUNDING_ROLLING,
     _checkin_edition_date,
     _checkin_heading,
     _checkin_label,
@@ -59,10 +64,13 @@ from ai_news.digest import (
     funding_tail,
     issue_corrections,
     quote_html,
+    card_image_text,
+    IMAGE_TEXT_LABEL,
     release_cost_text,
     split_funding,
     vibes_html_paragraphs,
 )
+from ai_news.funding_filter import Filters
 
 __all__ = [
     "page_shell",
@@ -371,6 +379,17 @@ FUNDING_PATH = "/grants"
 # and so does static/index.html's, by the same URL.
 THANKS_URL = "https://integuide.com/thanks"
 
+# The last line of both site footers: the maintainer's sentence pointing at the
+# public copy of the code (digest.OPEN_SOURCE_LEAD says where he gave it; the
+# email's footer carries it too). static/index.html holds the same line by
+# hand, and tests/test_public_site_polish.py keeps the two equal. The link
+# doesn't wrap, so on a phone it moves whole to the next line rather than
+# leaving "on GitHub." on a line of its own.
+OPEN_SOURCE_FOOTER_HTML = (
+    f'{_esc(OPEN_SOURCE_LEAD)} <a href="{_esc(OPEN_SOURCE_URL)}"{_NEW_TAB} '
+    f'style="white-space:nowrap">{_esc(OPEN_SOURCE_LINK_TEXT)}</a>.'
+)
+
 # The day /connect's own text last changed (`mcp_routes.CONNECT_TITLE`,
 # `CONNECT_DESCRIPTION`, `CONNECT_HTML`), which the sitemap gives as the
 # page's `<lastmod>`. The page has no edition behind it, so nothing else can
@@ -563,7 +582,8 @@ def page_shell(
     · <a href="/connect">Use in ChatGPT or Claude</a>
     · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>
     · <a href="{THANKS_URL}"{_NEW_TAB}>Thanks</a><br>
-    Built and maintained by <a href="https://hunterjay.com"{_NEW_TAB}>Hunter Jay</a>
+    Built and maintained by <a href="https://hunterjay.com"{_NEW_TAB}>Hunter Jay</a><br>
+    {OPEN_SOURCE_FOOTER_HTML}
   </footer>
 </main>
 </body>
@@ -970,129 +990,168 @@ def _funding_name(url: str | None, name: str) -> str:
     return f'<a class="rel-name" href="{_esc(safe)}"{_ext(safe)}>{text}</a>'
 
 
-def _grant_block(row) -> str:
-    """One opportunity as a block on /grants: the name with its kind tag, the
-    funder, the one-clause note, then the page's own sentence about the
-    deadline (``deadline_quote``), which is where a time of day or a time zone
-    shows. ``row`` is a ``funding_opportunities`` row or anything with its
-    display attributes. Third-party text throughout: every span escaped."""
-    kind = (getattr(row, "kind", "") or "").strip()
-    funder = (getattr(row, "funder", "") or "").strip()
-    note = (getattr(row, "note", "") or "").strip()
-    quote = (getattr(row, "deadline_quote", "") or "").strip()
+def _grant_who(note: str) -> str:
+    """Who an opportunity is for, to stand beside the label "For": the note
+    without the "for" (or "open to") it opens with."""
+    for opening in ("for ", "open to "):
+        if note.lower().startswith(opening):
+            note = note[len(opening):].lstrip()
+            break
+    return note[:1].upper() + note[1:]
+
+
+def _grant_row(row, *, closed: bool = False) -> str:
+    """One opportunity on /grants: the kind tag top right, the name, the
+    funder, then one labelled line per fact, always in this order: the
+    deadline, the amount, the length, where, who it is for. A fact the page
+    didn't give has no line, and no word in its place. ``row`` is a
+    ``funding_opportunities`` row or anything with its display attributes.
+
+    The deadline reads "Wed 27 Jan 2027" or "Rolling" in every row, and opens
+    the page's own sentence (a ``<details>``, no script), which is where a time
+    of day or a time zone appears. A closed row's date is the day it closed
+    (``funding.closed_on``), with the sentence only when that is the date the
+    sentence gave. Third-party text throughout: every span escaped."""
+    def text(field: str) -> str:
+        return (getattr(row, field, "") or "").strip()
+
+    deadline = funding_deadline(row.deadline)
+    d = funding.closed_on(row) if closed else deadline
+    when = (f'<time datetime="{d.isoformat()}">{d:%a} {d.day} {d:%b %Y}</time>' if d
+            else _esc(FUNDING_ROLLING) if row.rolling else "")
+    quote = text("deadline_quote") if d == deadline else ""
+    if when and quote:
+        when = (f'<details><summary title="What the page says">{when}</summary>'
+                f'<p class="grant-quote">“{_esc(quote)}”</p></details>')
+    facts = "".join(
+        f'<div class="grant-{key}"><dt>{label}</dt><dd>{value}</dd></div>'
+        for key, label, value in (
+            ("when", "Closed" if closed else "Deadline", when),
+            ("size", "Amount", _esc(text("size"))),
+            ("length", "Length", _esc(text("length"))),
+            ("place", "Where", _esc(text("place"))),
+            ("who", "For", _esc(_grant_who(text("note")))),
+        ) if value)
+    kind, funder = text("kind"), text("funder")
     return (
-        '<article class="rel">'
-        f'<div class="rel-head"><h3 class="rel-title">{_funding_name(row.url, row.name)}</h3>'
+        '<article class="grant">'
         + (f'<span class="rel-kind">{_esc(kind)}</span>' if kind else "")
-        + "</div>"
+        + f'<h3 class="rel-title">{_funding_name(row.url, row.name)}</h3>'
         + (f'<p class="grant-funder">{_esc(funder)}</p>' if funder else "")
-        + (f'<p class="rel-note">{_esc(note)}</p>' if note else "")
-        + (f'<p class="grant-quote">“{_esc(quote)}”</p>' if quote else "")
+        + (f'<dl class="grant-facts">{facts}</dl>' if facts else "")
         + "</article>"
     )
 
 
-def _grant_day(d: date, rows, *, closed: bool = False) -> str:
-    """One closing date beside the opportunities that close on it: the
-    weekday and the day ("Wed 27 Jan") under an open month's head, the full
-    date with its year ("27 Jan 2027") in Closed, which has no month heads."""
-    when = (
-        f'<time datetime="{d.isoformat()}">{d.day} {d:%b %Y}</time>' if closed else
-        f'<span class="rel-dow">{d:%a}</span> '
-        f'<time datetime="{d.isoformat()}">{d.day} {d:%b}</time>'
-    )
-    return (
-        f'<div class="rel-day"><div class="rel-when">{when}</div>'
-        f'<div class="rel-items">{"".join(_grant_block(r) for r in rows)}</div></div>'
-    )
-
-
-def _grant_undated(rows) -> str:
-    """Opportunities with no date to show, as one block without a date column."""
-    return ('<div class="rel-day"><div class="rel-items">'
-            + "".join(_grant_block(r) for r in rows) + "</div></div>")
-
-
-def _grant_closed(rows) -> str:
-    """The Closed section's body: ``rows`` in the order given
-    (``funding.public_rows``: most recently closed first), each beside the
-    date it closed (``funding.closed_on``) with its year, and rows that
-    share a date, one after another, under that date once."""
-    runs: list[tuple[date | None, list]] = []
-    for r in rows:
-        d = funding.closed_on(r)
-        if runs and runs[-1][0] == d:
-            runs[-1][1].append(r)
-        else:
-            runs.append((d, [r]))
-    return "".join(_grant_day(d, group, closed=True) if d else _grant_undated(group)
-                   for d, group in runs)
-
-
-def _grant_group(anchor: str, label: str, count: int, body: str) -> str:
+def _grant_group(anchor: str, label: str, rows, *, closed: bool = False) -> str:
     return (
         f'<section class="rel-month" id="{anchor}"><div class="rel-month-head">'
-        f"<h2>{_esc(label)}</h2><span>{count}</span></div>{body}</section>"
+        f"<h2>{_esc(label)}</h2><span>{len(rows)}</span></div>"
+        f'{"".join(_grant_row(r, closed=closed) for r in rows)}</section>'
     )
 
 
-def _grant_days(rows) -> str:
-    """``rows`` (all dated) as day rows, soonest closing date first."""
-    by_day: dict[date, list] = {}
-    for r in sorted(rows, key=lambda r: (funding_deadline(r.deadline), r.name.lower())):
-        by_day.setdefault(funding_deadline(r.deadline), []).append(r)
-    return "".join(_grant_day(d, group) for d, group in by_day.items())
+def _grants_href(filters: Filters, **change) -> str:
+    """/grants under ``filters`` with ``change`` made to them, the empty ones
+    left out, landing on the controls so a tap keeps the reader's place."""
+    chosen = [(k, v) for k, v in asdict(replace(filters, **change)).items() if v]
+    return FUNDING_PATH + (f"?{urlencode(chosen)}" if chosen else "") + "#filters"
 
 
-def render_grants_page(open_rows, closed_rows) -> str:
-    """Body HTML for ``GET /grants``: every opportunity an edition has listed.
+def _grants_controls(filters: Filters, kinds) -> str:
+    """The search box, the Type row and the Sort by row over the list: plain
+    links and a plain form, like the archive search's
+    (``_search_options_html``), so a choice is one tap, a link that can be
+    shared, and needs no JavaScript. Each keeps the others. ``kinds`` are the
+    kinds listed now; a type none of them counts as is no option."""
+    def row(title: str, field: str, options: dict[str, str]) -> str:
+        now = getattr(filters, field)
+        links = "".join(
+            f'<b aria-current="true">{_esc(label)}</b>' if value == now else
+            f'<a href="{_esc(_grants_href(filters, **{field: value}))}" rel="nofollow">{_esc(label)}</a>'
+            for value, label in options.items())
+        return f'<p><span class="opts-label">{title}</span><span class="opts">{links}</span></p>'
 
-    ``open_rows`` and ``closed_rows`` are the public rows, already split by
+    listed = {funding_filter.COUNTS_AS.get(k) for k in kinds} | {filters.kind}
+    keep = "".join(
+        f'<input type="hidden" name="{name}" value="{_esc(value)}">'
+        for name, value in asdict(filters).items() if value and name != "q")
+    return (
+        '<div id="filters">'
+        f'<form class="archive-search" action="{FUNDING_PATH}#filters" method="get" role="search">'
+        f'<input type="search" name="q" value="{_esc(filters.q)}" placeholder="PhD, London…" '
+        f'aria-label="Search funding and fellowships" maxlength="{archive_search.QUERY_MAX_CHARS}">'
+        f'{keep}<button type="submit">Search</button></form>'
+        '<div class="search-opts">'
+        + row("Type", "kind", {"": "All", **{k: v for k, v in funding_filter.KINDS.items()
+                                             if k in listed}})
+        + row("Sort by", "sort", funding_filter.SORTS)
+        + "</div></div>"
+    )
+
+
+def render_grants_page(open_rows, closed_rows, filters: Filters = Filters()) -> str:
+    """Body HTML for ``GET /grants``: every opportunity an edition has listed
+    that answers ``filters``' words and type (all of them when it has none).
+
+    ``open_rows`` and ``closed_rows`` are ``funding_opportunities`` rows (or
+    anything with the same display attributes), split already by
     ``funding.state`` (this renderer decides nothing about what is open).
-    Open ones first: those with a closing date soonest first under a head per
+    Open ones come first, by closing date: those with a date under their
     month ("Closing in January 2027"), then Rolling, then "No closing date
-    given" (the page gave no date we could check). Closed last, in the order
-    given (``funding.public_rows``: most recently closed first), each with the
-    full date it closed, year included (``_grant_closed``).
+    given" (the page gave no date we could check). Sorted by amount
+    (``funding_filter.by_amount``) they are one list, the largest first, then
+    "No amount given". Closed last either way, in the order given
+    (``funding.public_rows``: most recently closed first), each with the date
+    it closed. Every row is one ``_grant_row``, so each fact is in the same
+    order and the same format in every section. An order hides nothing.
     """
-    dated = [r for r in open_rows if funding_deadline(r.deadline)]
-    rolling = [r for r in open_rows if not funding_deadline(r.deadline) and r.rolling]
-    undated = [r for r in open_rows if not funding_deadline(r.deadline) and not r.rolling]
+    opened = funding_filter.apply(filters, open_rows)
+    closed = funding_filter.apply(filters, closed_rows)
 
     groups = []
-    months: dict[str, list] = {}
-    for r in sorted(dated, key=lambda r: funding_deadline(r.deadline)):
-        months.setdefault(f"{funding_deadline(r.deadline):%B %Y}", []).append(r)
-    for label, rows in months.items():
-        d = funding_deadline(rows[0].deadline)
-        groups.append(_grant_group(
-            f"m-{d:%Y-%m}", f"Closing in {label}", len(rows), _grant_days(rows)))
-    for anchor, label, rows in (
-        ("rolling", "Rolling", rolling), ("no-date", "No closing date given", undated),
-    ):
-        if rows:
-            body = _grant_undated(sorted(rows, key=lambda r: r.name.lower()))
-            groups.append(_grant_group(anchor, label, len(rows), body))
-    if closed_rows:
-        body = _grant_closed(closed_rows)
-        groups.append(
-            f'<div class="grants-closed">{_grant_group("closed", "Closed", len(closed_rows), body)}</div>'
-        )
+    if filters.sort == "amount":
+        said, unsaid = funding_filter.by_amount(opened)
+        if said:
+            groups.append(_grant_group("by-amount", "Largest first", said))
+        if unsaid:
+            groups.append(_grant_group("no-amount", "No amount given", unsaid))
+    else:
+        dated = [r for r in opened if funding_deadline(r.deadline)]
+        months: dict[str, list] = {}
+        for r in sorted(dated, key=lambda r: (funding_deadline(r.deadline), r.name.lower())):
+            months.setdefault(f"{funding_deadline(r.deadline):%B %Y}", []).append(r)
+        for label, rows in months.items():
+            d = funding_deadline(rows[0].deadline)
+            groups.append(_grant_group(f"m-{d:%Y-%m}", f"Closing in {label}", rows))
+        undated = [r for r in opened if not funding_deadline(r.deadline)]
+        for anchor, label, rows in (
+            ("rolling", "Rolling", [r for r in undated if r.rolling]),
+            ("no-date", "No closing date given", [r for r in undated if not r.rolling]),
+        ):
+            if rows:
+                groups.append(_grant_group(anchor, label, sorted(rows, key=lambda r: r.name.lower())))
+    if closed:
+        groups.append('<div class="grants-closed">'
+                      + _grant_group("closed", "Closed", closed, closed=True) + "</div>")
 
-    intro = (
-        '<div class="archive-intro">'
-        f"<h1>{_esc(FUNDING_HEADING)}</h1>"
-        '<p class="lede">Funding and fellowship opportunities in AI safety and '
-        "related fields, by closing date. Dates are as each page stated them "
-        "when we last read it.</p></div>"
-    )
-    if not groups:
+    intro = f'<div class="archive-intro"><h1>{_esc(FUNDING_HEADING)}</h1></div>'
+    if not open_rows and not closed_rows:
         return intro + subscribe_pitch() + (
             '<div class="card"><p class="empty">Nothing is listed yet.</p></div>'
         )
+    summary = ""
+    if filters.q or not groups:   # a search, or a type that lists nothing
+        n = len(opened)
+        summary = (
+            f'<p class="search-summary"><b>{n} of {len(open_rows)}</b> open '
+            f'{"matches" if n == 1 else "match"}. '
+            f'<a href="{_esc(_grants_href(Filters(sort=filters.sort)))}">Clear</a></p>')
     return (
         intro
-        + f'<div class="card timeline grants">{"".join(groups)}</div>'
+        + '<div class="card timeline grants">'
+        + _grants_controls(filters, {r.kind for r in [*open_rows, *closed_rows]})
+        + summary + "".join(groups) + "</div>"
         + subscribe_pitch()
         + '<a class="backlink" href="/archive">← All past issues</a>'
     )
@@ -1575,6 +1634,11 @@ def _render_quick_takes(issue) -> str:
     for qt in takes:
         quote = quote_html((qt.get("quote") or qt.get("title") or "").strip(),
                            nested_attr=' class="nested"')
+        image_text = card_image_text(qt)
+        if image_text:
+            quote += (f'<p class="img-label">{_esc(IMAGE_TEXT_LABEL)}</p>'
+                      + quote_html(image_text, p_attr=' class="nested"',
+                                   nested_attr=' class="nested"'))
         url = _safe_url(qt.get("url"))
         attribution = _esc(_quick_take_attribution(qt))
         link = f'<a href="{_esc(url)}"{_ext(url)}>View post</a>' if url != "#" else ""

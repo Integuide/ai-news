@@ -65,6 +65,16 @@ _MIN_PAGE = 5  # API hard min for max_results
 # ellipsis because the timeline fetch didn't request it; the single-status
 # lookup below always has).
 _TWEET_FIELDS = "created_at,lang,public_metrics,referenced_tweets,note_tweet"
+# A post's attached photos, videos and GIFs: the ``attachments.media_keys``
+# expansion returns each one under ``includes.media`` (``post_media``). The
+# timeline and the status lookup both ask for it; a 400 on the timeline
+# retries without it, and off for the process (``_timeline_media``), and the
+# lookup's own 400 fallback drops it with the Article field. X bills reads
+# per post or user returned; its price list has no media read, so the media
+# objects should cost nothing (from X's pricing page, 2026-12-18: confirm on
+# the console after the first live day).
+_MEDIA_EXPANSION = "attachments.media_keys"
+_MEDIA_FIELDS = "type,url,preview_image_url,alt_text,duration_ms"
 # Seconds between retry attempts on transient failures (monkeypatched to 0 in tests).
 _RETRY_WAIT = 2.0
 
@@ -196,6 +206,156 @@ def _decode_entities(text: str) -> str:
     return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
 
+# ``Item.engagement`` key: the post's attached media (``post_media`` entries,
+# then each one's reading by ``pipeline.media``). Written by ingest for a
+# timeline post and by ``itemops.note_x_media`` for a looked-up one; read by
+# ``prompts.media_lines``. Not a signal: the signals whitelist never renders it.
+X_MEDIA_KEY = "x_media"
+# X attaches at most four photos, or one video or GIF, to a post.
+MEDIA_MAX_PER_POST = 4
+# X's own limit on alt text.
+MEDIA_ALT_MAX_CHARS = 1000
+_MEDIA_KINDS = ("photo", "video", "animated_gif")
+# The one host an image is ever fetched from (``pipeline.media``): photos sit
+# under /media/, video and GIF preview frames under *_thumb/. Anything else a
+# media object names (a redirect, another host, a query string) is no image
+# we read: the entry is kept, marked unseeable, so the editor still learns
+# the post carries something it has not seen.
+_MEDIA_SRC_RE = re.compile(r"https://pbs\.twimg\.com/[A-Za-z0-9_\-./]{1,300}")
+
+
+def _clean_alt(raw: object) -> str:
+    """Alt text an author wrote, as data: entities decoded like post text,
+    control and invisible characters dropped, whitespace collapsed, capped."""
+    if not isinstance(raw, str):
+        return ""
+    text = _decode_entities(raw[: MEDIA_ALT_MAX_CHARS * 2])
+    text = "".join(
+        " " if ch.isspace() else ch
+        for ch in text
+        if ch.isspace() or unicodedata.category(ch)[0] != "C"
+    )
+    return " ".join(text.split())[:MEDIA_ALT_MAX_CHARS]
+
+
+# Why an attachment was not seen, as the models read it ("not seen (…)").
+# ``pipeline.media`` writes them; ``clean_media`` keeps no other text there,
+# because the line renders outside the fence.
+UNSEEN_NO_IMAGE = "X gave no image for it"
+UNSEEN_GONE = "X no longer serves the image"
+UNSEEN_LOAD = "the image could not be loaded"
+UNSEEN_READ = "the read failed"
+UNSEEN_CAP = "over the reading cap"
+UNSEEN_TIME = "the reading ran out of time"
+UNSEEN_OFF = "image reading is switched off"
+UNSEEN_REASONS = frozenset({UNSEEN_NO_IMAGE, UNSEEN_GONE, UNSEEN_LOAD, UNSEEN_READ,
+                            UNSEEN_CAP, UNSEEN_TIME, UNSEEN_OFF})
+# How many times ``pipeline.media`` may try one attachment.
+MEDIA_MAX_TRIES = 2
+
+
+def clean_media(entries: object) -> list[dict]:
+    """The one door for stored media entries: a list of ``{"kind", "src"?,
+    "alt"?, "secs"?}`` dicts, at most ``MEDIA_MAX_PER_POST``, each field
+    checked. ``src`` survives only as an allowlisted image URL
+    (``_MEDIA_SRC_RE``); ``kind`` only as one of X's three; ``secs`` only as
+    a whole number. Anything else is dropped. Reading results already on an
+    entry (``seen``, the reading's one-sentence gist; ``more``, its detail;
+    both written by ``pipeline.media``) are kept as clamped strings;
+    ``unseen``, why nobody saw it, only as one of ``UNSEEN_REASONS``; and
+    ``tries``, how many reads were tried, only as a small whole number. So
+    the function is safe to run on a stored list."""
+    out: list[dict] = []
+    if not isinstance(entries, list):
+        return out
+    for e in entries:
+        if len(out) >= MEDIA_MAX_PER_POST:
+            break
+        if not isinstance(e, dict) or e.get("kind") not in _MEDIA_KINDS:
+            continue
+        entry: dict = {"kind": e["kind"]}
+        src = e.get("src")
+        if isinstance(src, str) and _MEDIA_SRC_RE.fullmatch(src):
+            entry["src"] = src
+        alt = _clean_alt(e.get("alt"))
+        if alt:
+            entry["alt"] = alt
+        secs = e.get("secs")
+        if isinstance(secs, int) and not isinstance(secs, bool) and 0 <= secs < 86400:
+            entry["secs"] = secs
+        for key in ("seen", "more"):
+            v = e.get(key)
+            if isinstance(v, str) and v.strip():
+                entry[key] = v.strip()[:2000]
+        unseen = e.get("unseen")
+        if isinstance(unseen, str) and unseen in UNSEEN_REASONS:
+            entry["unseen"] = unseen
+        tries = e.get("tries")
+        if isinstance(tries, int) and not isinstance(tries, bool) and 0 < tries <= 9:
+            entry["tries"] = tries
+        out.append(entry)
+    return out
+
+
+def post_media(tw: dict, media_by_key: dict[str, dict]) -> list[dict]:
+    """The media ``tw`` carries, in its own order, from a response's
+    ``includes.media`` (``media_by_key``): ``clean_media`` entries, [] for
+    none. A photo's image is its ``url``; a video's or GIF's is its preview
+    frame (``preview_image_url``), and its length rides as ``secs``. A key
+    the response did not expand still counts as an attachment we have not
+    seen, rather than vanishing."""
+    attachments = tw.get("attachments")
+    keys = attachments.get("media_keys") if isinstance(attachments, dict) else None
+    if not isinstance(keys, list):
+        return []  # none, or a shape X never documented: no media, never a crash
+    raw: list[dict] = []
+    for key in keys[:MEDIA_MAX_PER_POST]:
+        if not isinstance(key, (str, int)) or isinstance(key, bool):
+            continue
+        m = media_by_key.get(str(key))
+        m = m if isinstance(m, dict) else {}
+        kind = m.get("type")
+        if kind not in _MEDIA_KINDS:
+            # Not expanded (or a type X adds later): an attachment all the
+            # same, typed by its key's prefix (X's ``3_`` photo, ``16_`` GIF;
+            # ``7_`` and ``13_`` are video).
+            prefix = str(key).split("_", 1)[0]
+            kind = {"3": "photo", "16": "animated_gif"}.get(prefix, "video")
+        entry: dict = {"kind": kind}
+        entry["src"] = m.get("url") if kind == "photo" else m.get("preview_image_url")
+        entry["alt"] = m.get("alt_text")
+        ms = m.get("duration_ms")
+        if isinstance(ms, (int, float)) and not isinstance(ms, bool) and ms > 0:
+            entry["secs"] = int(round(ms / 1000))
+        raw.append(entry)
+    return clean_media(raw)
+
+
+def media_summary(entries: list[dict]) -> str:
+    """One line naming a post's attachments for a model that will not see
+    them (the tips extractor): counts, each video's length, and the author's
+    alt text where there is some. Plain text; callers fence it."""
+    parts = []
+    for i, e in enumerate(entries, 1):
+        kind = {"photo": "image", "animated_gif": "GIF"}.get(e.get("kind"), "video")
+        part = f"{kind} {i}"
+        if e.get("secs"):
+            part += f" ({e['secs'] // 60}:{e['secs'] % 60:02d})"
+        if e.get("alt"):
+            part += f", alt text: {_clip(e['alt'], 300)}"
+        parts.append(part)
+    return "Attached media (not seen): " + "; ".join(parts)
+
+
+def _media_by_key(payload: dict) -> dict[str, dict]:
+    """``includes.media`` keyed by ``media_key``."""
+    return {
+        str(m.get("media_key")): m
+        for m in ((payload.get("includes") or {}).get("media") or [])
+        if isinstance(m, dict) and m.get("media_key")
+    }
+
+
 # ``Item.engagement`` key: the display name the X API gave for the row's
 # author (``user.name``), cleaned. Written by ``itemops.note_x_author`` when a
 # post is looked up; read by ``digest.x_author_name``. Not a signal: the
@@ -266,6 +426,7 @@ def parse_tweets(payload: dict, handle: str) -> list[RawItem]:
     (absent/empty when the window has no posts).
     """
     items: list[RawItem] = []
+    media_by_key = _media_by_key(payload)
     for tw in payload.get("data") or []:
         tweet_id = str(tw.get("id") or "").strip()
         # A long post's full body lives in note_tweet; ``text`` is the API's
@@ -301,6 +462,7 @@ def parse_tweets(payload: dict, handle: str) -> list[RawItem]:
                 published_at=_parse_created_at(tw.get("created_at")),
                 kind=classify_kind(tw),
                 engagement=engagement,
+                media=post_media(tw, media_by_key) or None,
                 raw=tw,
             )
         )
@@ -406,8 +568,11 @@ _LOOKUP_BASE_FIELDS = _TWEET_FIELDS + ",conversation_id,author_id,entities"
 # reference type alone, so a reply's parent and a retweet's original come back
 # too: every included post is billed (and tallied in ``posts_read``), though
 # only the quoted one is used (``_quoted_context``).
-_LOOKUP_TWEET_FIELDS = _LOOKUP_BASE_FIELDS + ",article"
-_LOOKUP_EXPANSIONS = "author_id,referenced_tweets.id,referenced_tweets.id.author_id"
+_LOOKUP_TWEET_FIELDS = _LOOKUP_BASE_FIELDS + ",article,attachments"
+_LOOKUP_EXPANSIONS = (
+    "author_id,referenced_tweets.id,referenced_tweets.id.author_id,"
+    + _MEDIA_EXPANSION
+)
 _THREAD_MAX_TWEETS = 20  # self-thread continuation cap per status
 _POST_LINKS_MAX = 5  # outbound links kept per status (root + self-thread)
 # render() budgets: the tips prompt fences a whole block at 4000 chars, so the
@@ -447,6 +612,10 @@ class StatusContext:
     article_text: str = ""
     # The post this one quotes, when the lookup's expansion returned it.
     quoted: "StatusContext | None" = None
+    # The post's attached photos, videos and GIFs (``post_media`` entries):
+    # ``itemops.note_x_media`` stores them on the Item, where
+    # ``pipeline.media`` reads them. Never part of own_text().
+    media: list[dict] = field(default_factory=list)
 
     @property
     def author(self) -> str | None:
@@ -509,6 +678,8 @@ class StatusContext:
                 lines.append(f"Title: {self.article_title}")
             if self.article_text:
                 lines.append(_clip(self.article_text, _ARTICLE_RENDER_CHARS))
+        if self.media:
+            lines.append(media_summary(self.media))
         if self.thread_texts:
             lines.append(f"Thread continuation by {who}:")
             for i, text in enumerate(self.thread_texts, 1):
@@ -603,7 +774,7 @@ def _status_url(tw: dict, user: dict | None) -> str:
 
 def _status_context(
     tw: dict, user: dict | None, thread_texts: list[str], links: list[str] | None = None,
-    quoted: StatusContext | None = None,
+    quoted: StatusContext | None = None, media_by_key: dict[str, dict] | None = None,
 ) -> StatusContext:
     """Build the structured context for one looked-up tweet.
 
@@ -626,11 +797,13 @@ def _status_context(
         article_title=article_title,
         article_text=article_text,
         quoted=quoted,
+        media=post_media(tw, media_by_key or {}),
     )
 
 
 def _quoted_context(
-    tw: dict, ref_posts: dict[str, dict], users: dict[str, dict]
+    tw: dict, ref_posts: dict[str, dict], users: dict[str, dict],
+    media_by_key: dict[str, dict] | None = None,
 ) -> StatusContext | None:
     """The post ``tw`` quotes, from the lookup's ``includes.tweets`` — None
     when it quotes nothing, or the expansion didn't return it (a deleted or
@@ -641,7 +814,10 @@ def _quoted_context(
             continue
         qt = ref_posts.get(str(ref.get("id") or ""))
         if qt and _tweet_text(qt):
-            return _status_context(qt, users.get(str(qt.get("author_id") or "")), [])
+            return _status_context(
+                qt, users.get(str(qt.get("author_id") or "")), [],
+                media_by_key=media_by_key,
+            )
     return None
 
 
@@ -689,7 +865,7 @@ async def _fetch_self_thread(
 
 async def _lookup_statuses(client: httpx.AsyncClient, ids: list[str]) -> dict:
     """``GET /2/tweets`` for ``ids`` with the Article field and the quoted-post
-    expansion (``_LOOKUP_TWEET_FIELDS`` / ``_LOOKUP_EXPANSIONS``), retried
+    and media expansions (``_LOOKUP_TWEET_FIELDS`` / ``_LOOKUP_EXPANSIONS``), retried
     ONCE as the base request on a 400 — the one status an unaccepted field or
     expansion name would draw (see ``_LOOKUP_TWEET_FIELDS``). The fallback is
     a WARNING with X's own error text, not a reviewer-visible anomaly: it
@@ -701,6 +877,7 @@ async def _lookup_statuses(client: httpx.AsyncClient, ids: list[str]) -> dict:
         "tweet.fields": _LOOKUP_TWEET_FIELDS,
         "expansions": _LOOKUP_EXPANSIONS,
         "user.fields": "username,name",
+        "media.fields": _MEDIA_FIELDS,
     }
     try:
         resp = await _get_with_retry(client, url, params=params, note_failures=False)
@@ -709,11 +886,12 @@ async def _lookup_statuses(client: httpx.AsyncClient, ids: list[str]) -> dict:
             _note_x_failure(exc)
             raise
         logger.warning(
-            "X status lookup refused the Article field / quoted-post expansion "
+            "X status lookup refused the Article field / quoted-post or media expansion "
             "(HTTP 400: %s) — retrying without them",
             exc.response.text[:300],
         )
         params.update({"tweet.fields": _LOOKUP_BASE_FIELDS, "expansions": "author_id"})
+        params.pop("media.fields")
         resp = await _get_with_retry(client, url, params=params)
     except Exception as exc:
         _note_x_failure(exc)
@@ -775,6 +953,7 @@ async def fetch_statuses(
             users = {str(u.get("id")): u for u in includes.get("users") or []}
             # Quoted posts and reply parents — each one a billed read.
             ref_posts = {str(t.get("id")): t for t in includes.get("tweets") or []}
+            media_by_key = _media_by_key(payload)
             posts_read = len(ref_posts)
             threads_available = include_threads
             for tw in payload.get("data") or []:
@@ -813,7 +992,8 @@ async def fetch_statuses(
                 ctx = _status_context(
                     tw, user, [_tweet_text(t) for t in thread],
                     links=_post_links([tw, *thread]),
-                    quoted=_quoted_context(tw, ref_posts, users),
+                    quoted=_quoted_context(tw, ref_posts, users, media_by_key),
+                    media_by_key=media_by_key,
                 )
                 for url in by_id[tweet_id]:
                     out[url] = ctx
@@ -825,6 +1005,52 @@ async def fetch_statuses(
     except Exception as exc:
         logger.warning("X status lookup failed (%d link(s)): %s", len(by_id), exc_text(exc))
     return out
+
+
+# The timeline's media request (see ``_MEDIA_EXPANSION``). ``ok`` turns off
+# for the rest of the process once X refused it with a 400 and the same page
+# without it came back, so a refusal costs one extra request, not one a page.
+# A 400 the plain page gets too is not the media's fault and changes nothing.
+_TIMELINE_MEDIA_PARAMS = {
+    "tweet.fields": _TWEET_FIELDS + ",attachments",
+    "expansions": _MEDIA_EXPANSION,
+    "media.fields": _MEDIA_FIELDS,
+}
+_timeline_media = {"ok": True}
+
+
+async def _timeline_page(
+    client: httpx.AsyncClient, user_id: str, params: dict
+) -> httpx.Response:
+    """One user-timeline page, asking for the posts' media; on a 400 with the
+    media request in it, the same page again without it. Media never costs
+    us the posts: a 400 here would otherwise zero every account (the reason
+    the Article field stays off this read). A WARNING with X's error text,
+    no anomaly: the run loses only the pictures, and says so per post."""
+    url = f"{config.X_API_BASE}/users/{user_id}/tweets"
+    plain = {k: v for k, v in params.items() if k not in _TIMELINE_MEDIA_PARAMS}
+    plain["tweet.fields"] = _TWEET_FIELDS
+    if "media.fields" not in params or not _timeline_media["ok"]:
+        return await _get_with_retry(client, url, params=plain)
+    try:
+        return await _get_with_retry(client, url, params=params, note_failures=False)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code != 400:
+            _note_x_failure(exc)
+            raise
+        refusal = exc.response.text[:300]
+    except Exception as exc:
+        _note_x_failure(exc)
+        raise
+    resp = await _get_with_retry(client, url, params=plain)
+    if _timeline_media["ok"]:
+        _timeline_media["ok"] = False
+        logger.warning(
+            "X timeline refused the media request (HTTP 400: %s) — reading "
+            "posts without their media until the process restarts",
+            refusal,
+        )
+    return resp
 
 
 @source_adapter
@@ -884,6 +1110,8 @@ class XAdapter(SourceAdapter):
             "max_results": min(_MAX_PAGE, cap),
             "tweet.fields": _TWEET_FIELDS,
         }
+        if _timeline_media["ok"]:
+            params.update(_TIMELINE_MEDIA_PARAMS)
         if exclude:
             params["exclude"] = exclude
         if since is not None:
@@ -905,9 +1133,7 @@ class XAdapter(SourceAdapter):
             page_params["max_results"] = min(_MAX_PAGE, cap - len(collected))
             if token:
                 page_params["pagination_token"] = token
-            resp = await _get_with_retry(
-                client, f"{config.X_API_BASE}/users/{user_id}/tweets", params=page_params
-            )
+            resp = await _timeline_page(client, user_id, page_params)
             payload = resp.json()
             collected.extend(parse_tweets(payload, handle))
             token = (payload.get("meta") or {}).get("next_token")

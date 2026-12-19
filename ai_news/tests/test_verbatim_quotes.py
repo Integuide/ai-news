@@ -539,17 +539,22 @@ def test_quote_text_never_ends_on_a_dangling_break(monkeypatch):
 
 def test_quote_text_cap_is_the_config_knob(monkeypatch):
     """A 2026-09-21 ask: the tweets whole — the old 400-char clamp cut most
-    long posts mid-thought. The cap is ``QUICK_TAKE_QUOTE_MAX_CHARS`` (4000
+    long posts mid-thought. The cap is ``QUICK_TAKE_QUOTE_MAX_CHARS`` (9000
     by default; 2000 until the 2026-12-11 retro, when two cards asked for in
-    full were cut at it), so a 2,500-char post ships uncut and a post past
-    the cap is cut at a word boundary with an ellipsis."""
+    full were cut at it, and 4000 until the 2026-12-18 one, on the
+    maintainer's ask for no length cap on a card), so a 2,500-char post and
+    a 6,000-char one ship uncut and a post past the cap is cut at a word
+    boundary with an ellipsis."""
     from ai_news import config
     from ai_news.pipeline.assemble import _quote_text
 
-    assert config.QUICK_TAKE_QUOTE_MAX_CHARS == 4000
+    assert config.QUICK_TAKE_QUOTE_MAX_CHARS == 9000
     long_post = "\n".join(f"line {i} of a long post with some words in it" for i in range(55))
     assert 2400 < len(long_post) < 4000
     assert _quote_text(_mk(TWEET_URL, long_post)) == long_post
+    longer_post = "\n".join(f"line {i} of a longer post with some words in it" for i in range(130))
+    assert 6000 < len(longer_post) < 9000
+    assert _quote_text(_mk(TWEET_URL, longer_post)) == longer_post
     monkeypatch.setattr(config, "QUICK_TAKE_QUOTE_MAX_CHARS", 120)
     out = _quote_text(_mk(TWEET_URL, long_post))
     assert out.endswith("…") and len(out) <= 121
@@ -1897,9 +1902,12 @@ def test_excerpt_quote_on_a_clamped_quote_keeps_the_closing_ellipsis():
     """#827 review: a quote clamped at QUICK_TAKE_QUOTE_MAX_CHARS ends in
     _clamp_quote's "…". A passage that runs to the clamp still closes with
     "…" — the post goes on — and the opening of a clamped post is no cut."""
+    from ai_news import config
     from ai_news.pipeline.assemble import _clamp_quote, _excerpt_quote
 
-    long_ = LONG_POST + "\n\n" + " ".join(["filler"] * 600)
+    # Past the clamp whatever its default (7 characters a word).
+    long_ = LONG_POST + "\n\n" + " ".join(
+        ["filler"] * (config.QUICK_TAKE_QUOTE_MAX_CHARS // 7 + 50))
     clamped = _clamp_quote(long_)
     assert clamped.endswith("…") and len(clamped) < len(long_)
     last_shown = clamped.rsplit("\n\n", 1)[1].rstrip("…")

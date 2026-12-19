@@ -290,6 +290,35 @@ def test_render_html_subscribe_cta_is_a_real_link(monkeypatch):
     assert ">Subscribe at news.integuide.com</a>" in html
 
 
+def test_email_footer_links_the_open_source_copy_once():
+    """The maintainer's sentence (2026-12-17) sits under the AI caveat, once in
+    each part: a link in the HTML, the bare URL in the text. The unsubscribe
+    link stays where it was, the footer's last line."""
+    issue, items = _issue_with_items()
+    _, text, html = digest.render_issue(issue, items, "https://u/unsub")
+    line = ("Integuide AI News is open source, view the repo on GitHub: "
+            "https://github.com/Integuide/ai-news")
+    lines = text.splitlines()
+    assert lines.count(line) == 1
+    assert lines[lines.index(digest.AI_CAVEAT) + 1] == line
+    assert lines[-1] == "Unsubscribe: https://u/unsub"
+    assert html.count(
+        'Integuide AI News is open source, <a href="https://github.com/Integuide/ai-news" '
+        'style="color:#0b57a4;white-space:nowrap">view the repo on GitHub</a>.'
+    ) == 1
+    assert html.count("github.com/Integuide/ai-news") == 1
+    assert html.index(digest.AI_CAVEAT) < html.index("open source") < html.index(">Unsubscribe</a>")
+
+
+def test_text_without_the_email_footer_has_no_open_source_line():
+    """The JSON API and the MCP tools take the text without the email footer
+    (it ends at the AI caveat), so the line is the email's alone."""
+    issue, items = _issue_with_items()
+    text = digest.render_issue_text(issue, items, email_footer=False)
+    assert "github.com/Integuide/ai-news" not in text
+    assert text.rstrip().endswith(digest.AI_CAVEAT)
+
+
 def test_render_text_invites_replies():
     issue, items = _issue_with_items()
     _, text, _ = digest.render_issue(issue, items, "https://u/unsub")
@@ -945,6 +974,31 @@ def test_quick_take_multiline_quote_keeps_its_line_breaks():
             '<p style="margin:0">new para”</p>') in html
     assert "<br><br>" not in html
     assert "<b>bold</b>" not in html
+
+
+def test_a_cards_picture_words_show_under_the_post_on_every_surface():
+    """2026-12-19: a card may quote the words printed in its post's picture
+    (``image_text``): labelled, under the post's own words, set off like a
+    passage the author quotes, escaped like the quote; a card without them
+    draws as before."""
+    from server.templates import _render_quick_takes
+
+    words = "Table 1 <b>scores</b>\nModel A: 91%"
+    issue, items = _issue_with_closers(
+        quick_takes=[_qt(image_text=words), _qt(url="https://x.com/l/status/2")])
+    _, text, html = digest.render_issue(issue, items, "https://u/unsub")
+    assert ('1. "Evals are saturating fast."\n   Text in the image:\n'
+            '   "Table 1 <b>scores</b>\n   Model A: 91%"\n   — @researcher via X') in text
+    assert text.count("Text in the image:") == 1
+    assert (f"“Evals are saturating fast.”</p><p style=\"font-size:13px;{digest._MUTED};"
+            f"margin:10px 0 4px\">Text in the image:</p>"
+            f"<p{digest._QT_NESTED_LAST_STYLE}>“Table 1 &lt;b&gt;scores&lt;/b&gt;<br>"
+            "Model A: 91%”</p>") in html
+    assert "<b>scores</b>" not in html and html.count("Text in the image:") == 1
+    web = _render_quick_takes(issue)
+    assert ('“Evals are saturating fast.”</p><p class="img-label">Text in the image:</p>'
+            '<p class="nested">“Table 1 &lt;b&gt;scores&lt;/b&gt;<br>Model A: 91%”</p>') in web
+    assert web.count("Text in the image:") == 1 and "<b>scores</b>" not in web
 
 
 def test_quick_takes_text_part_numbers_each_take():

@@ -47,6 +47,7 @@ def answer(**over) -> dict:
         "name": "Example Fellowship", "funder": "Example Foundation", "kind": "fellowship",
         "note": "for interpretability researchers; up to 12 months' funding",
         "status": "open", "deadline": "2027-01-27", "rolling": False, "open_quote": None,
+        "size_quote": None, "length_quote": None, "place": None, "remote": False,
     }
     base.update(over)
     return base
@@ -87,7 +88,7 @@ def test_a_missing_or_extra_key_refuses_the_whole_read():
     assert validate(answer(Deadline="2027-01-27")).verdict == "refused"
     # The model gives no quote for a date any more: one is outside the grammar.
     assert validate(answer(deadline_quote=QUOTE)).verdict == "refused"
-    assert len(funding.ANSWER_KEYS) == 11 and "deadline_quote" not in funding.ANSWER_KEYS
+    assert len(funding.ANSWER_KEYS) == 15 and "deadline_quote" not in funding.ANSWER_KEYS
 
 
 @pytest.mark.parametrize("key, value", [
@@ -626,7 +627,9 @@ def test_a_read_that_keeps_a_date_is_never_also_rolling():
 def test_the_sentence_search_is_linear_on_one_long_line(unit):
     """A 512 KB <p> of "1 Mar 2027;" took 50 s a call while each sentence
     scanned every date of its line. CPU time, so a busy box does not fail it:
-    about 0.1-0.4 s a call here, the line's dates and sentences included."""
+    0.14-0.67 s a call here (18 Dec 2026), the line's dates and sentences
+    included. The limit is 5 s, ten times under the bug: at 1 s a full suite
+    on a busy machine failed it at 1.03 s."""
     raw = ("<p>" + unit * (512 * 1024 // len(unit)))[:512 * 1024]
     quote = "rolling rolling rolling"
     for call in (lambda p: funding.deadline_sentence(p, date(2027, 3, 1)),
@@ -636,7 +639,7 @@ def test_the_sentence_search_is_linear_on_one_long_line(unit):
         page = step.parse_page(raw)   # a fresh page: the call builds its lines
         started = time.process_time()
         call(page)
-        assert time.process_time() - started < 1.0, unit
+        assert time.process_time() - started < 5.0, unit
 
 
 # --- Randomised: pages built from fragments, every date nominated -----------------------
@@ -808,7 +811,7 @@ def _row(**kw) -> FundingOpportunity:
                 funder="Example Foundation", kind="fellowship", note="for researchers",
                 deadline=None, deadline_quote=None, rolling=False,
                 first_seen_at=NOW - timedelta(days=2), last_read_at=NOW - timedelta(days=2),
-                read_failures=0)
+                read_failures=0, fact_quotes={})
     base.update(kw)
     return FundingOpportunity(**base)
 
@@ -1382,13 +1385,19 @@ def _l(outcome, attempts=1, read_days_ago=1):
                        read_at=NOW - timedelta(days=read_days_ago))
 
 
-def test_lead_is_due_follows_the_seen_set_and_its_two_exceptions(monkeypatch):
+def test_lead_is_due_follows_the_seen_set_and_its_exceptions(monkeypatch):
     monkeypatch.setattr(config, "FUNDING_LEAD_RETRY_DAYS", 30)
     assert funding.lead_is_due(None, None, NOW)
     assert funding.lead_is_due(_l("pending", attempts=0), None, NOW)
     assert funding.lead_is_due(_l("unreadable", attempts=2), None, NOW)
     assert not funding.lead_is_due(_l("unreadable", attempts=3), None, NOW)
     assert not funding.lead_is_due(_l("closed", read_days_ago=29), None, NOW)
+    # A spent lead that turns up again a week or more after its last attempt
+    # gets one more (2026-12-19: aisafety.ca, down three mornings, was lost).
+    monkeypatch.setattr(config, "FUNDING_RECHECK_DAYS", 7)
+    assert not funding.lead_is_due(_l("unreadable", attempts=3, read_days_ago=6), None, NOW)
+    assert funding.lead_is_due(_l("unreadable", attempts=3, read_days_ago=7), None, NOW)
+    assert funding.lead_is_due(_l("unreadable", attempts=5, read_days_ago=7), None, NOW)
     assert funding.lead_is_due(_l("closed", read_days_ago=30), None, NOW)
     # A page that gave no sign either way is asked again after a week, not a month.
     monkeypatch.setattr(config, "FUNDING_RECHECK_DAYS", 7)
@@ -1475,13 +1484,15 @@ async def test_a_held_edition_leaves_its_rows_to_be_selected_again(session):
 
 async def test_the_snapshot_carries_what_the_renderers_and_the_preview_need(session):
     row = await _add(session, name="found", deadline=date(2027, 2, 1),
-                     deadline_quote="Closes 1 February 2027.")
+                     deadline_quote="Closes 1 February 2027.", size="$20k",
+                     fact_quotes={"size": ["Each award is $20,000."]})
     (entry,) = funding.snapshot(await funding.select_for_edition(session, RUN_DATE, now=NOW))
     assert entry == {
         "opportunity_id": str(row.id), "why": "new", "name": "found",
         "funder": "Example Foundation", "kind": "fellowship", "note": "for researchers",
         "url": row.url, "deadline": "2027-02-01", "rolling": False,
-        "deadline_quote": "Closes 1 February 2027.",
+        "deadline_quote": "Closes 1 February 2027.", "size": "$20k", "length": "", "place": "",
+        "fact_quotes": {"size": ["Each award is $20,000."]},
     }
 
 

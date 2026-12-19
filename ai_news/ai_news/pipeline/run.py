@@ -411,6 +411,22 @@ async def _run_stages(
         logger.exception("Tips step failed; continuing the run")
         note_anomaly("pipeline", "the tips step failed — forwarded tips were not processed today")
 
+    # An X post's pictures, before the scorer judges the post: a model looks
+    # at each attached image once and the scorer and editors read what it
+    # saw (pipeline/media.py). Best effort and time-boxed; a failure here
+    # costs the pictures, never the run.
+    try:
+        async with session.begin_nested():
+            run_state.stage("reading post images")
+            from ai_news.pipeline.media import media_candidates, read_post_media
+
+            await read_post_media(provider, await media_candidates(session))
+        await _maybe_commit()
+    except Exception:
+        logger.exception("Image reading failed; continuing the run")
+        note_anomaly("media", "the image-reading step failed — X posts' pictures went "
+                              "unseen today, and the editor was told so")
+
     run_state.stage("scoring")
     kept = await score_new_items(session, provider)
     await _maybe_commit()

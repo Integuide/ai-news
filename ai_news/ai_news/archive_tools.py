@@ -75,10 +75,16 @@ _EDITION_NEAREST_DAYS = 3
 
 @dataclass
 class ClientToolkit:
-    """Custom-tool schemas + their in-process async implementations."""
+    """Custom-tool schemas + their in-process async implementations.
+
+    ``pictures`` is the call's ``view_post_images`` tool when the pipeline
+    built one (``pipeline.media.picture_toolkit``: an assembly or revise call
+    with a post that carries a picture, read or not); its own switch and limit,
+    so it rides here beside the archive tools rather than among them."""
 
     tools: list[dict] = field(default_factory=list)
-    dispatch: dict[str, Callable[[dict], Awaitable[str]]] = field(default_factory=dict)
+    dispatch: dict[str, Callable[[dict], Awaitable[str | list]]] = field(default_factory=dict)
+    pictures: "ClientToolkit | None" = None
 
 
 def _cap(text: str, cap: int = _RESULT_CHAR_CAP) -> str:
@@ -905,6 +911,10 @@ def render_edition_block(
                 f"Quick take: {_fence(quote, limit=quote_limit)}"
                 + (f" — {_fence(who, limit=100)}" if who else "")
             )
+            image_text = qt.get("image_text")
+            if isinstance(image_text, str) and image_text.strip():
+                lines.append("  text from the post's picture: "
+                             + _fence(" ".join(image_text.split()), limit=quote_limit))
             note = (qt.get("blurb") or "").strip()
             if note:
                 lines.append(f"  note: {note}")

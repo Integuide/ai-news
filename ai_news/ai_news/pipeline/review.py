@@ -42,7 +42,7 @@ from ai_news.anomalies import (
     repeat_mornings,
     stub_assembled,
 )
-from ai_news.archive_tools import archive_toolkit
+from ai_news.archive_tools import ClientToolkit, archive_toolkit
 from ai_news.audio import hold as audio_hold
 from ai_news.digest import (
     _checkin_label,
@@ -117,7 +117,14 @@ from ai_news.pipeline.itemops import (
     is_verbatim_quotable,
     mark_verbatim_quote,
     note_x_author,
+    note_x_media,
     stamp_item,
+)
+from ai_news.pipeline.media import (
+    CRITICAL_PATH_BUDGET_S,
+    log_picture_views,
+    picture_toolkit,
+    read_post_media,
 )
 from ai_news.pipeline.tips import _score_unscored
 from ai_news.sources import base as sources_base
@@ -794,10 +801,10 @@ def _render_funding_check_section(issue: Issue) -> str:
         "─" * 60,
         "FUNDING AND FELLOWSHIPS CHECK (reviewer-only — ids and sources for the",
         "lines above)",
-        "Each date was found word for word on the linked page, in the sentence",
-        "shown. A line can't be edited, only removed: reply to remove it (by its",
-        "number, name or id). Removing a line takes it out of this edition and",
-        "any other unsent one, off /grants, and the opportunity is never listed",
+        "Each date, size, length and place was found on the linked page, in the",
+        "sentence shown. A line can't be edited, only removed: reply to remove it",
+        "(by its number, name or id). Removing a line takes it out of this edition",
+        "and any other unsent one, off /grants, and the opportunity is never listed",
         "again; an edition already sent keeps its line unless you send a",
         "Correction: on that edition.",
         "",
@@ -811,6 +818,9 @@ def _render_funding_check_section(issue: Issue) -> str:
             f"   id: {e['opportunity_id']}",
             f'   page says: "{quote}"' if quote else
             "   page says: (no sentence — the page gave no date we could check)",
+            *(f'   {fact}: {e[fact]} (page says: '
+              + " / ".join(f'"{" ".join(q.split())}"' for q in e["fact_quotes"].get(fact, []))
+              + ")" for fact in ("size", "length", "place") if e[fact]),
             f"   {e['url']}",
             "",
         ]
@@ -1696,6 +1706,7 @@ async def _store_reply_post(
         logger.info("Reply X link already belongs to an issue — leaving it: %s", url)
         return None
     note_x_author(item, ctx)
+    note_x_media(item, ctx)
     # The post publishes an X Article and the row is titled with the
     # Article's title (a row we already held keeps whatever title it had):
     # that is a real headline, and the stored text below opens with it, so
@@ -2176,6 +2187,7 @@ _REVISE_RETRY_WITHIN_S = 20 * 60
 async def _revise_with_one_retry(
     session: AsyncSession, issue: Issue, provider: LLMProvider,
     comments: list[ReviewComment], data: ReviseInput, *, toolkit,
+    picture_items: list[Item] | None = None,
 ) -> ReviseResult:
     """The editor's revise call, run once more if it fails (2026-11-11).
 
@@ -2186,7 +2198,8 @@ async def _revise_with_one_retry(
     a model that is down; this covers the answer.
 
     Both attempts get the same ``data`` and the same toolkit, so the second
-    starts exactly where the first did: a failed revise changes nothing (the
+    starts exactly where the first did (each gets its own picture tool over
+    ``picture_items``, since its limit counts one call's looks): a failed revise changes nothing (the
     provider returns the issue as it stood), and everything ``apply_feedback``
     did before the call (the husk reclaim, the reply's links) is done once
     and shared.
@@ -2203,8 +2216,20 @@ async def _revise_with_one_retry(
     is ``revise-retry``: the post-send ack shows every new note, and it reads
     a ``revise:`` line as a dropped story (``_send_revise_note``).
     """
+    async def _attempt() -> ReviseResult:
+        pictures = picture_toolkit(picture_items or [])
+        kit = toolkit
+        if pictures is not None:
+            kit = (dataclasses.replace(toolkit, pictures=pictures) if toolkit is not None
+                   else ClientToolkit(pictures=pictures))
+        out = await provider.revise(data, toolkit=kit)
+        log_picture_views(pictures, f"Revise of issue {issue.run_date}")
+        if pictures is not None:
+            out.pictures_seen = pictures.views.seen_posts()
+        return out
+
     started = time.monotonic()
-    result = await provider.revise(data, toolkit=toolkit)
+    result = await _attempt()
     if not result.failed:
         return result
     first = result.failure or "unknown error"
@@ -2226,7 +2251,7 @@ async def _revise_with_one_retry(
         return result
     logger.warning("Revise failed for issue %s (%s); retrying once before any hold",
                    issue.run_date, first)
-    retry = await provider.revise(data, toolkit=toolkit)
+    retry = await _attempt()
     retry.attempts = 2
     if not retry.failed:
         note_anomaly(
@@ -2297,6 +2322,9 @@ async def apply_feedback(
             if it.url in quoted_posts
             and (it.relevance_score is None or it.status == ItemStatus.NEW)
         ]
+        # The linked posts' pictures, before they are scored (only unread
+        # attachments; time-boxed, never raises).
+        await read_post_media(provider, reply_items, budget_s=CRITICAL_PATH_BUDGET_S)
         await _score_unscored(session, provider, [*created, *unscored_known])
         _activate_reply_items(
             [it for it in reply_items if it.url not in quoted_posts], quick_take=True
@@ -2348,7 +2376,7 @@ async def apply_feedback(
         {"item_id": str(it.id), "title": it.title, "url": it.url,
          "blurb": blurb_markdown(it), "source_name": it.effective_source_name,
          "score": it.relevance_score, "recommended": it.recommended,
-         "url_titled": is_url_titled(it)}
+         "url_titled": is_url_titled(it), "engagement": it.engagement}
         for it in current
     ]
     # The reviewer replies to what the PREVIEW showed them — so the freshness
@@ -2396,7 +2424,10 @@ async def apply_feedback(
          # Carried so the revise prompt can tag the maintainer's own tips in
          # this pool — "include my Ngo tip as a Quick Take" needs the editor
          # to see which entry IS the tip (assembly's pool already shows it).
-         "maintainer_pick": it.maintainer_pick}
+         "maintainer_pick": it.maintainer_pick,
+         # For the post's pictures (``prompts.media_lines``); the signals
+         # whitelist renders nothing else from it in this pool.
+         "engagement": it.engagement}
         for it in quick_items
     ]
     recent = await _recent_issue_items(session, config.DEDUP_LOOKBACK_ISSUES)
@@ -2455,6 +2486,12 @@ async def apply_feedback(
         # Same editor freedom as assembly: the archive toolkit + the
         # spawn-a-researcher tool (stub ignores it).
         toolkit=archive_toolkit(session, include_feedback=True),
+        # The X posts whose pictures the editor may look at itself: every
+        # post in front of it (the edition's stories, which carry their media
+        # blocks, its cards, both pools, and the reply's posts, a quoted one
+        # in no pool included).
+        picture_items=[*current, *card_items.values(), *candidates,
+                       *quick_items, *reply_items],
     )
 
     # Second sweep: anomalies from the revise call itself (an editorial-model
@@ -2732,17 +2769,29 @@ async def apply_feedback(
                     return None
                 return previous_quotes.get(quick_take_dedup_key(item.url or ""))
 
+            # The picture's words too: an entry without them keeps the card's
+            # (attach reads them from here); "" takes them off; new words are
+            # held to the pictures THIS call was shown.
+            previous_image_texts = {
+                quick_take_dedup_key(qt.get("url") or ""): qt["image_text"]
+                for qt in (previous or [])
+                if isinstance(qt, dict) and isinstance(qt.get("image_text"), str)
+            }
+
             issue.quick_takes = None  # replace, not append (attach skips None)
             _attach_quick_takes(
                 issue,
                 [
                     AssembledItem(item_id=e.get("item_id"), blurb=_entry_blurb(e),
-                                  excerpt=_entry_excerpt(e))
+                                  excerpt=_entry_excerpt(e),
+                                  image_text=e.get("image_text"))
                     for e in entries
                 ],
                 quotable,
                 placed_urls,
                 unquotable=unquotable,
+                seen_pictures=result.pictures_seen,
+                kept_image_texts=previous_image_texts,
             )
             if issue.quick_takes is None and previous:
                 # Every replacement entry died at attach (the misquote guard,

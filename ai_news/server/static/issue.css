@@ -157,6 +157,9 @@ h2.section-h {
 .qtakes .quote p { margin: 0 0 8px; }
 .qtakes .quote p.nested { margin: 4px 0 8px; border-left: 2px solid var(--rule); padding-left: 10px; color: var(--muted); }
 .qtakes .quote p:last-child { margin-bottom: 0; }
+/* The words a card shows from its post's picture: a small label, then the
+   words set off like a passage the author quotes. */
+.qtakes .quote p.img-label { margin: 10px 0 4px; font-size: 13px; color: var(--muted); }
 /* Notable AI releases — a compact register: one line per release, the name
    set in the headline face, the figure fields in mono, the note muted. */
 .releases ul.rel-list { list-style: disc; padding-left: 22px; margin: 0; }

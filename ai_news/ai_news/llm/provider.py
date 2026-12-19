@@ -200,6 +200,14 @@ class _BatchCancelingError(RuntimeError):
     cancel on abandon (see ``_run_batch``)."""
 
 
+class ModelRefusedError(RuntimeError):
+    """``_create_checked``'s last word on a refusal (``stop_reason="refusal"``):
+    the model refused and so did its fallback, or there was no fallback to
+    ask. A ``RuntimeError`` as before, so every caller's degrade path reads it
+    as it did; its own class so the tool loop can tell it from other errors
+    (``_is_picture_rejection``)."""
+
+
 class LLMAccountError(RuntimeError):
     """The Anthropic *account* can't serve requests — not a model outage.
 
@@ -362,11 +370,134 @@ def _stage(label: str):
 
     return deco
 
+# One image's reading, as stored (``pipeline.media``) and shown to the editors
+# (who see at most ``prompts.MEDIA_SEEN_FENCE_LIMIT`` of it). 150 words is
+# about 1,000 characters; the slack keeps a dense chart's last label.
+MEDIA_READING_MAX_CHARS = 1200
+
 # How often _await_batch logs that it is still waiting on a slow batch.
 _BATCH_PROGRESS_EVERY_S = 300
 
 
 # --- Data shapes (ORM-agnostic) ---------------------------------------------
+
+
+_READING_HEAD = re.compile(r"^[ \t]*Image (\d{1,2}):", re.M)
+_READING_MORE = re.compile(r"^[ \t]*More:", re.M)
+MEDIA_GIST_MAX_CHARS = 400
+
+
+def parse_media_readings(text: str, n: int) -> list[tuple[str, str]] | None:
+    """The image read's answer as ``n`` ``(gist, more)`` pairs, or None.
+
+    The grammar: sections opening with a line ``Image N:``, numbered 1 to
+    ``n`` in order, each holding a non-empty gist and at most one line that
+    opens ``More:``, after which the detail runs to the next section (it may
+    be absent, never empty when its label is there). Whitespace before the
+    first section is allowed and any other text is not, nor a missing,
+    repeated or extra number (a transcribed "Image 2:" inside a reading makes
+    the read fail, never shift). Each part is whitespace-collapsed, the gist
+    cut to ``MEDIA_GIST_MAX_CHARS`` and the detail to
+    ``MEDIA_READING_MAX_CHARS``. Plain text rather than JSON because a
+    reading quotes the picture's words: a JSON string broke on an unescaped
+    quote in the first live test (2026-12-18)."""
+    text = text or ""
+    heads = list(_READING_HEAD.finditer(text))
+    if n < 1 or [int(m.group(1)) for m in heads] != list(range(1, n + 1)):
+        return None
+    if text[:heads[0].start()].strip():
+        return None
+    out = []
+    for i, m in enumerate(heads):
+        stop = heads[i + 1].start() if i + 1 < len(heads) else len(text)
+        body = text[m.end():stop]
+        mores = list(_READING_MORE.finditer(body))
+        if len(mores) > 1:
+            return None
+        gist_text = body[:mores[0].start()] if mores else body
+        gist = " ".join(gist_text.split())
+        more = " ".join(body[mores[0].end():].split()) if mores else ""
+        if not gist or (mores and not more):
+            return None
+        out.append((gist[:MEDIA_GIST_MAX_CHARS], more[:MEDIA_READING_MAX_CHARS]))
+    return out
+
+
+class ConversationTool(ABC):
+    """A client tool whose answers depend on what it has already shown in
+    this conversation (``pipeline.media``'s ``view_post_images``, which
+    counts its pictures). The tool loop calls ``restart`` when it starts the
+    conversation over (its one restart after a container 400), so a fresh
+    conversation is never told it saw something it never did. A class, not a
+    duck-typed attribute, so nothing else (a test's mock) is ever called."""
+
+    @abstractmethod
+    async def __call__(self, args: dict): ...
+
+    @abstractmethod
+    def restart(self) -> None: ...
+
+
+# What replaces a picture the Messages API refused, in the tool result that
+# carried it (``_drop_new_pictures``).
+_PICTURE_REFUSED_TEXT = (
+    "Not shown after all: the request carrying this picture was refused, so"
+    " it is not in this conversation.")
+
+
+def _picture_count(content) -> int:
+    """The image blocks in one user turn's tool results."""
+    if not isinstance(content, list):
+        return 0
+    n = 0
+    for block in content:
+        inner = block.get("content") if isinstance(block, dict) else None
+        if block.get("type") == "tool_result" and isinstance(inner, list):
+            n += sum(1 for b in inner if isinstance(b, dict) and b.get("type") == "image")
+    return n
+
+
+def _drop_new_pictures(content) -> int:
+    """Swap every image block in one user turn's tool results for a line
+    saying the API refused it. Returns how many were swapped. Only for the
+    newest user turn of a tool loop, which no request has yet carried, so the
+    conversation before it, thinking blocks included, is unchanged (Fable
+    5.2's prefix rule)."""
+    n = 0
+    for block in content if isinstance(content, list) else []:
+        inner = block.get("content") if isinstance(block, dict) else None
+        if block.get("type") != "tool_result" or not isinstance(inner, list):
+            continue
+        for i, b in enumerate(inner):
+            if isinstance(b, dict) and b.get("type") == "image":
+                inner[i] = {"type": "text", "text": _PICTURE_REFUSED_TEXT}
+                n += 1
+    return n
+
+
+def _is_picture_rejection(exc) -> bool:
+    """What a picture can earn a request: the API refusing it (a 400, or a
+    413 for its size, other than the container 400 ``_run_tool_loop``
+    restarts on), or the model and its fallback both refusing what it shows.
+    Asked only of a request that is the first to carry new pictures; the
+    same request without them settles whether they were the cause."""
+    if isinstance(exc, ModelRefusedError):
+        return True
+    return (getattr(exc, "status_code", None) in (400, 413)
+            and "container_id is required" not in str(exc))
+
+
+@dataclass
+class PostImage:
+    """One image an X post carries, fetched by ``pipeline.media``: the bytes,
+    their sniffed type (``image/jpeg`` …) and the attachment it came from
+    (``kind`` photo / video / animated_gif, ``secs``, the author's ``alt``)."""
+
+    data: bytes
+    media_type: str
+    kind: str = "photo"
+    secs: int | None = None
+    alt: str = ""
 
 
 @dataclass
@@ -465,6 +596,13 @@ class AssembledItem:
     # should decide intelligently how much to include for really long Quick
     # Takes") and 2026-10-23 ("Neel Nanda's last paragraph").
     excerpt: str | None = None
+    # Quick-Take picks only: the words printed in the post's picture, as the
+    # editor copied them after looking at it itself (``view_post_images``).
+    # Kept only for a post whose picture reached that call's editor
+    # (``assemble._attach_quick_takes``); on revise None keeps a re-listed
+    # card's text and "" takes it off (since 2026-12-19:
+    # docs/editorial.md#quick-takes).
+    image_text: str | None = None
 
 
 @dataclass
@@ -674,6 +812,10 @@ class ReviseResult:
     failure: str = ""
     retryable: bool = True
     attempts: int = 1
+    # The posts whose picture reached this call's editor
+    # (``media._Views.seen_posts``), set by ``review._revise_with_one_retry``:
+    # a card's new ``image_text`` is held to them at apply.
+    pictures_seen: frozenset = frozenset()
     # Check-in patches, tri-state like RevisedItem.recommended: None (the field
     # was omitted — the model/stub had no opinion) preserves every check-in
     # verbatim; a list holds entries for ONLY the check-ins to change
@@ -985,6 +1127,9 @@ class CorrectionResult:
 
 class LLMProvider(ABC):
     name: str = "base"
+    # Whether ``read_post_media`` looks at images. False here and on the stub,
+    # so ``pipeline.media`` never fetches an image nobody will read.
+    reads_images: bool = False
 
     def reset_run_state(self) -> None:
         """Forget state that must not outlive one pipeline run. Called at the
@@ -1025,15 +1170,16 @@ class LLMProvider(ABC):
         return []
 
     async def read_funding_page(
-        self, url: str, page_text: str, links, rows, today: date,
+        self, url: str, page_text: str, links, rows, today: date, *, repair=None,
     ) -> dict | None:
         """Read one fetched page for Funding and Fellowships
         (docs/funding.md, "The read"): the model's raw JSON object, which only
         ``funding.validate_read`` interprets. ``links`` are the page's
         ``(url, link text)`` pairs, ``rows`` the open and dismissed
         opportunities' ``(id, name, funder, state)`` for ``same_as``.
-        Default: None, no read (the stub path; the step counts it as a
-        failed read)."""
+        ``repair`` is ``(the refused answer, why in our words)`` for the
+        read's one repair turn ("The repair turn"). Default: None, no read
+        (the stub path; the step counts it as a failed read)."""
         return None
 
     async def find_funding_leads(self, directories) -> list[dict]:
@@ -1041,6 +1187,15 @@ class LLMProvider(ABC):
         tracking params shed, at most ``FUNDING_SCOUT_MAX_LEADS``. Default:
         none (stub). Never raises."""
         return []
+
+    async def read_post_media(
+        self, post_text: str, author: str, images: list["PostImage"],
+    ) -> list[tuple[str, str]] | None:
+        """What each of an X post's images shows, a ``(gist, more)`` pair an
+        image in ``images``' order (``pipeline.media``; the prompt is
+        ``prompts.MEDIA_READ_SYSTEM_PROMPT``). Default: None, no read (the
+        stub path): the entries stay unread and the prompts say "not seen"."""
+        return None
 
     async def extract_tips(self, submissions: list[dict]) -> list[TipExtract]:
         """Turn maintainer tip emails ({id, sender, subject, body} dicts) into
@@ -1866,7 +2021,8 @@ def _reply_text(resp, where: str) -> str:
 # The one-shot format-repair message for JSON-expecting tool-loop callers: the
 # investigation already happened (and is in the conversation), so a final
 # message that isn't the required JSON object gets ONE corrective continuation
-# instead of throwing the whole multi-minute editorial pass away.
+# (a second only when the first comes back as an empty turn) instead of
+# throwing the whole multi-minute editorial pass away.
 _JSON_REEMIT_PROMPT = (
     "Thank you. Your previous message wasn't in the required output format, so "
     "please reply now "
@@ -3819,9 +3975,10 @@ def _parse_correction_result(parsed: dict, data: "CorrectionInput") -> "Correcti
     piece with a long link is still nameable); a story's own link never
     changes (a ``url`` that is not the
     stored page is refused, the entry's words still apply); a blank field is
-    a kept field on every kind of piece (``_text_patch``), and only the three
+    a kept field on every kind of piece (``_text_patch``), and only the four
     optional ones (a release line's score and price, a quick take's framing
-    note) can be emptied, by name (``_cleared``); and a corrected
+    note and the words it showed from the post's picture) can be emptied, by
+    name (``_cleared``); and a corrected
     passage may link only what the edition already linked or the request
     itself gave (anything else keeps its words and loses the link). Stories
     resolve through ``_resolve_item_ref``, the one rule for which row an
@@ -3920,9 +4077,15 @@ def _parse_correction_result(parsed: dict, data: "CorrectionInput") -> "Correcti
                     label="quick-take blurb")[0]
                 if blurb:
                     patch["blurb"] = blurb
-            # The framing note is optional on a card: taken off by name only.
-            for key in _cleared(d, ("blurb",)):
+            # The framing note and the picture's words are optional on a
+            # card: taken off by name only (never reworded: the words are
+            # the poster's, as the editor read them off the picture).
+            for key in _cleared(d, ("blurb", "image_text")):
                 patch.setdefault(key, "")
+            if _text_patch(d.get("image_text")) and "image_text" not in patch:
+                _refuse("a quick take's text from its post's picture was given new "
+                        "words: a correction can only take that text off, so it "
+                        "was left as published")
             if _text_patch(d.get("excerpt")):
                 patch["excerpt"] = d["excerpt"]
         if len(patch) > 1:
@@ -4143,8 +4306,16 @@ def _parse_quick_takes(raw, quick_candidates, news_candidates=None) -> list["Ass
                 d.get("blurb"), budget=0, limit=_QUICK_TAKE_BLURB_MAX,
                 label="quick-take blurb")[0],
             excerpt=_card_excerpt(d.get("excerpt")) or None,
+            image_text=_card_image_text(d.get("image_text")) or None,
         ))
     return out
+
+
+def _card_image_text(raw) -> str | None:
+    """A card entry's ``image_text`` → its text ("" kept: on revise it takes
+    the text off), or None when absent / not a string. Held to what the
+    editor was shown, and clamped like the quote, at attach."""
+    return raw.strip() if isinstance(raw, str) else None
 
 
 def _card_excerpt(raw) -> str | None:
@@ -4665,7 +4836,8 @@ def _parse_revise_quick_takes(raw, data: "ReviseInput") -> dict | None:
     that note (so ``""`` is the explicit clear). Re-listing is the standard
     way to keep a card through a one-card drop (2026-09-04), and an entry
     that names only the id must not silently strip the framing note the
-    reviewer never asked to change (#602 review).
+    reviewer never asked to change (#602 review). ``excerpt`` and
+    ``image_text`` are tri-state the same way, present only when given.
     """
     if raw is None:
         return None
@@ -4745,6 +4917,10 @@ def _parse_revise_quick_takes(raw, data: "ReviseInput") -> dict | None:
         excerpt = _card_excerpt(d.get("excerpt"))
         if excerpt is not None:
             entry["excerpt"] = excerpt
+        # The picture's words, tri-state the same way.
+        image_text = _card_image_text(d.get("image_text"))
+        if image_text is not None:
+            entry["image_text"] = image_text
         out.append(entry)
     if over_cap and cap:
         logger.warning(
@@ -4771,6 +4947,7 @@ def _parse_revise_quick_takes(raw, data: "ReviseInput") -> dict | None:
 
 class ClaudeProvider(LLMProvider):
     name = "claude"
+    reads_images = True
 
     def __init__(self, api_key: str | None = None, *, use_batch: bool | None = None):
         from anthropic import AsyncAnthropic
@@ -5163,7 +5340,7 @@ class ClaudeProvider(LLMProvider):
                     ) from exc
                 raise
             if getattr(resp, "stop_reason", None) == "refusal":
-                raise RuntimeError(f"fallback model {fallback} also refused the request")
+                raise ModelRefusedError(f"fallback model {fallback} also refused the request")
             return resp
 
         try:
@@ -5199,7 +5376,7 @@ class ClaudeProvider(LLMProvider):
         if getattr(resp, "stop_reason", None) != "refusal":
             return resp
         if model == fallback:
-            raise RuntimeError(f"model {model} refused the request")
+            raise ModelRefusedError(f"model {model} refused the request")
         logger.warning("model %s refused (stop_details=%s); failing over to %s",
                        model, getattr(resp, "stop_details", None), fallback)
         note_anomaly("editorial-model",
@@ -5236,6 +5413,12 @@ class ClaudeProvider(LLMProvider):
                 "tool loop hit the container-id 400 despite threading (%s);"
                 " restarting the pass once from scratch", exc,
             )
+            # A fresh conversation: a client tool that counts what it has
+            # shown THIS conversation (view_post_images) starts over too, or
+            # it would tell the model it already saw a picture it never did.
+            for fn in kwargs.get("dispatch", {}).values():
+                if isinstance(fn, ConversationTool):
+                    fn.restart()
             return await self._tool_loop_once(**kwargs)
 
     async def _tool_loop_once(
@@ -5281,6 +5464,16 @@ class ClaudeProvider(LLMProvider):
           (``_cache_first_user_message``). A later request that reads nothing
           back is logged: the entry expired (a gap over five minutes) or the
           prefix changed.
+        - A request that is the first to carry new pictures (a tool result
+          with image blocks, ``view_post_images``) and is refused (a 400 or a
+          413 that is not the container 400, or a refusal by the model and
+          its fallback: ``_is_picture_rejection``) is sent once more with
+          those pictures swapped for a line saying they were refused
+          (``_drop_new_pictures``): one image the API will not take, or whose
+          content the models refuse, would otherwise fail the whole call. Only the
+          newest user turn changes, which no request has carried, so Fable
+          5.2's prefix rule holds. The same request refused again without
+          them was not refused for them, and propagates as before.
 
         ``pause_turn`` (a long server-side web_search turn parked by the API)
         never terminates a create call here in practice: ``_create_checked``
@@ -5349,13 +5542,16 @@ class ClaudeProvider(LLMProvider):
         multi-minute investigation is re-emitted as the object instead of the
         digest being held over a formatting slip. The continuation replays
         assistant content that may hold code-execution tool uses, so it seeds
-        the sticky container like every other continuation. A repair that
-        still isn't an object returns as-is — the caller's parse raises and
-        its degrade path (stub / held revise / omitted section) takes over.
+        the sticky container like every other continuation. A re-ask that
+        comes back as an EMPTY turn too (thinking, no text) is asked once
+        more, the same words (2026-12-19); prose or a cut-off reply is not. A
+        repair that still isn't an object returns as-is — the caller's parse
+        raises and its degrade path (stub / held revise / omitted section)
+        takes over.
 
         A reply that stopped on ``max_tokens`` is never the answer here: the
         final reply gets the re-ask; a re-emit that is cut off as well RAISES
-        (the one repair is spent, and the callers read the text, not
+        (the repair is spent, and the callers read the text, not
         ``stop_reason``); a cut-off recheck or tighten reply is dropped and
         the answer already held stands.
 
@@ -5395,22 +5591,49 @@ class ClaudeProvider(LLMProvider):
         (``_IdCheck.unrelated_change``); otherwise the original stands and the
         parser drops the entry with its anomaly note, as before 2026-11-14.
         """
+        from anthropic import APIError
+
         messages = _cache_first_user_message(messages)
         prev_cached: dict | None = None  # the tool_result carrying the moving breakpoint
         prev_model = None  # the model behind the previous request of this loop
         prev_cache = None  # that request's (cache_read, cache_creation), if reported
         container_id = None  # last-known container, sticky — echoed on every continuation
         state: dict = {}  # _create_checked's reverse channel (container id + model used)
+        # The newest user turn carries pictures no request has carried yet
+        # (view_post_images). An image the API will not take refuses the
+        # whole request, on both models, and so can one whose content the
+        # models refuse; such a request is sent once more with those pictures
+        # swapped for a line saying so, and a picture refused there never
+        # fails the editor's call. Set where a turn of tool results is appended, the only way
+        # back to this create (the repair, re-check and id asks send their
+        # own requests through ``_continue``).
+        new_pictures = False
         for turn in range(max_turns):
             call = dict(extra or {})
             if turn == max_turns - 1:
                 call["tool_choice"] = {"type": "none"}
             if container_id:
                 call["container"] = container_id
-            resp = await self._create_checked(
-                model=model, system=system, tools=tools, messages=messages,
-                loop_state=state, **call,
-            )
+            try:
+                resp = await self._create_checked(
+                    model=model, system=system, tools=tools, messages=messages,
+                    loop_state=state, **call,
+                )
+            except (APIError, ModelRefusedError) as exc:
+                if not (new_pictures and _is_picture_rejection(exc)):
+                    raise
+                dropped = _drop_new_pictures(messages[-1]["content"])
+                logger.warning(
+                    "a request carrying %d new picture(s) was refused (%s);"
+                    " sending it once more without them", dropped, exc)
+                note_anomaly(
+                    "editorial-model",
+                    f"a request carrying {dropped} picture(s) the editor asked"
+                    " to see was refused; it was sent once more without them")
+                resp = await self._create_checked(
+                    model=model, system=system, tools=tools, messages=messages,
+                    loop_state=state, **call,
+                )
             stop = getattr(resp, "stop_reason", None)
             container_id = (
                 state.get("container_id")
@@ -5603,6 +5826,25 @@ class ClaudeProvider(LLMProvider):
                     {"role": "assistant", "content": again_content},
                 ]
 
+            async def _reemitted(msgs):
+                # One re-ask with _JSON_REEMIT_PROMPT: its response, and
+                # ``msgs`` with the question and its answer appended.
+                final_resp, reemitted = await _continue(msgs, _JSON_REEMIT_PROMPT)
+                if _cut_off(final_resp):
+                    # The re-ask's answer was cut off. Returning it would let
+                    # the caller parse what is left as the whole answer (the
+                    # callers read the text, not stop_reason), so fail into
+                    # their degrade paths: stub assembly, held revise, no
+                    # check-in, no Vibes.
+                    raise RuntimeError(
+                        "tool-loop re-emit stopped at max_tokens as well, so"
+                        f" there is no complete answer ({_response_diagnostics(final_resp)})"
+                    )
+                return final_resp, msgs + [
+                    {"role": "user", "content": _JSON_REEMIT_PROMPT},
+                    {"role": "assistant", "content": reemitted},
+                ]
+
             async def _repaired(final_resp, msgs):
                 # The one-shot format repair (see docstring) — guards BOTH
                 # terminal exits, so no return path fails blind. ``msgs`` must
@@ -5614,21 +5856,26 @@ class ClaudeProvider(LLMProvider):
                         " the model to re-emit (%s)",
                         problem, _response_diagnostics(final_resp, excerpt=True),
                     )
-                    final_resp, reemitted = await _continue(msgs, _JSON_REEMIT_PROMPT)
-                    if _cut_off(final_resp):
-                        # The one re-ask is spent and its answer was cut off
-                        # too. Returning it would let the caller parse what is
-                        # left as the whole answer (the callers read the text,
-                        # not stop_reason), so fail into their degrade paths:
-                        # stub assembly, held revise, no check-in, no Vibes.
-                        raise RuntimeError(
-                            "tool-loop re-emit stopped at max_tokens as well, so"
-                            f" there is no complete answer ({_response_diagnostics(final_resp)})"
+                    final_resp, msgs = await _reemitted(msgs)
+                    if (getattr(final_resp, "stop_reason", None) == "end_turn"
+                            and not _joined_text(final_resp).strip()):
+                        # The re-ask came back as an EMPTY turn too (thinking,
+                        # no text): ask once more, the same words. Fable 5.2
+                        # ended 19 turns with only a thinking block between
+                        # 2026-11-21 and 12-18 (3, then 5, then 11 a week),
+                        # and one re-ask answered all 19; a second empty turn
+                        # at assembly would mean the stub and a held edition.
+                        # The maintainer's yes, 2026-12-19. Only an empty
+                        # re-ask that ENDED (``end_turn``) gets it: prose, a
+                        # cut-off reply, or any other stop (a leaked pause
+                        # would continue a turn with tool uses pending) does
+                        # not.
+                        logger.warning(
+                            "tool-loop re-emit is not a JSON object either: an empty"
+                            " turn again; asking the model a second time (%s)",
+                            _response_diagnostics(final_resp),
                         )
-                    msgs = msgs + [
-                        {"role": "user", "content": _JSON_REEMIT_PROMPT},
-                        {"role": "assistant", "content": reemitted},
-                    ]
+                        final_resp, msgs = await _reemitted(msgs)
                 final_resp, msgs = await _rechecked(final_resp, msgs)
                 final_resp, msgs = await _ids_checked(final_resp, msgs)
                 return await _tightened(final_resp, msgs)
@@ -5688,6 +5935,7 @@ class ClaudeProvider(LLMProvider):
             results[-1]["cache_control"] = _CACHE_CONTROL
             prev_cached = results[-1]
             messages.append({"role": "user", "content": results})
+            new_pictures = _picture_count(results) > 0
         raise RuntimeError(f"tool loop did not converge within {max_turns} turns")
 
     async def _complete(
@@ -6424,15 +6672,18 @@ class ClaudeProvider(LLMProvider):
         """The client-side tools for an editorial (assembly/revise/Vibes) call.
 
         Returns ``(tools, dispatch, system_addendum)``: the archive toolkit
-        (when enabled and supplied by the pipeline) plus the delegate_research
-        assistant (when budgeted). Addendum is "" when nothing attaches, so the
-        system prompt never promises tools the call doesn't carry. ``vibes``
-        picks the Claude's Vibes wording of the addendum (same tools; no
-        candidates, pools or reviewer to talk about)."""
+        (when enabled and supplied by the pipeline), the delegate_research
+        assistant (when budgeted), and ``view_post_images`` (the toolkit's
+        ``pictures``, which the pipeline builds for an assembly or revise call
+        only when a post in it has a picture to show; never on Vibes).
+        Addendum is "" when nothing attaches, so the system prompt never
+        promises tools the call doesn't carry. ``vibes`` picks the Claude's
+        Vibes wording of the addendum (same tools; no candidates, pools or
+        reviewer to talk about)."""
         tools: list[dict] = []
         dispatch: dict = {}
         fragments: list[str] = []
-        if toolkit is not None and config.EDITOR_ARCHIVE_TOOLS:
+        if toolkit is not None and toolkit.tools and config.EDITOR_ARCHIVE_TOOLS:
             tools.extend(toolkit.tools)
             dispatch.update(toolkit.dispatch)
             fragments.append(prompts.VIBES_ARCHIVE_TOOLS_FRAGMENT if vibes
@@ -6442,6 +6693,11 @@ class ClaudeProvider(LLMProvider):
             dispatch["delegate_research"] = self._research_dispatcher()
             fragments.append(prompts.VIBES_RESEARCH_FRAGMENT if vibes
                              else prompts.EDITOR_RESEARCH_FRAGMENT)
+        pictures = getattr(toolkit, "pictures", None)
+        if pictures is not None and not vibes:
+            tools.extend(pictures.tools)
+            dispatch.update(pictures.dispatch)
+            fragments.append(prompts.editor_pictures_fragment(pictures.views.limit))
         # Composed per tool family — the addendum must describe exactly the
         # tools this call carries, never one a config switch turned off.
         preamble = prompts.VIBES_TOOLS_PREAMBLE if vibes else prompts.EDITOR_TOOLS_PREAMBLE
@@ -7049,13 +7305,19 @@ class ClaudeProvider(LLMProvider):
 
     @_stage("funding_read")
     async def read_funding_page(
-        self, url: str, page_text: str, links, rows, today: date,
+        self, url: str, page_text: str, links, rows, today: date, *, repair=None,
     ) -> dict:
         """One read of a page our own code fetched (docs/funding.md): no
         tools, on ``FUNDING_READ_MODEL`` at ``FUNDING_READ_EFFORT``. The page
         text, its links and the known rows' names arrive fenced; the answer is
         the model's JSON object, unvalidated: ``funding.validate_read`` is its
         only reader, and finds the evidence for it in the whole fetched page.
+
+        ``repair=(refused answer, problem)`` is the read's one repair turn
+        (docs/funding.md, "The repair turn"): the same conversation, the
+        refused answer as the model's own turn, then
+        ``prompts.FUNDING_READ_REPAIR_PROMPT`` naming the refusal in our
+        code's words. A second model call for the page, on the same stage.
 
         RAISES on a failed call, a cut-off reply or a non-object answer: the
         step counts that as a failed read of the lead (no row changes) and
@@ -7065,6 +7327,13 @@ class ClaudeProvider(LLMProvider):
                    "cache_control": _CACHE_CONTROL}]
         messages = [{"role": "user", "content": prompts.format_funding_read_user_prompt(
             url, page_text, links, rows, today)}]
+        if repair is not None:
+            refused, problem = repair
+            messages += [
+                {"role": "assistant", "content": json.dumps(refused, ensure_ascii=False)},
+                {"role": "user",
+                 "content": prompts.FUNDING_READ_REPAIR_PROMPT.format(problem=problem)},
+            ]
         resp = await self._create_checked(
             model=model, system=system, messages=messages, loop_state={},
             **_effort_config(model, config.FUNDING_READ_EFFORT),
@@ -7074,6 +7343,47 @@ class ClaudeProvider(LLMProvider):
             raise ValueError(
                 f"funding read was not a JSON object ({_response_diagnostics(resp)})")
         return parsed
+
+    @_stage("media_read")
+    async def read_post_media(
+        self, post_text: str, author: str, images: list[PostImage],
+    ) -> list[tuple[str, str]]:
+        """One look at a post's images (``pipeline.media``): no tools, on
+        ``X_MEDIA_READ_MODEL`` at ``X_MEDIA_READ_EFFORT``. The post's words
+        arrive fenced, then each image under its number. The answer is read
+        by ``parse_media_readings``: a ``(gist, more)`` pair an image, in
+        order.
+
+        RAISES on a failed call, a refusal on both models, a cut-off reply or
+        an answer of the wrong shape: the caller marks the post's images "not
+        seen (the read failed)", and the edition goes on."""
+        import base64
+
+        model = config.X_MEDIA_READ_MODEL
+        content: list[dict] = [{
+            "type": "text",
+            "text": prompts.format_media_read_text(
+                post_text, author,
+                [{"kind": im.kind, "secs": im.secs, "alt": im.alt} for im in images]),
+        }]
+        for i, im in enumerate(images, 1):
+            content.append({"type": "text", "text": f"Image {i}:"})
+            content.append({"type": "image", "source": {
+                "type": "base64", "media_type": im.media_type,
+                "data": base64.b64encode(im.data).decode("ascii")}})
+        content.append({"type": "text", "text": "Write the sections now."})
+        resp = await self._create_checked(
+            model=model,
+            system=[{"type": "text", "text": prompts.MEDIA_READ_SYSTEM_PROMPT}],
+            messages=[{"role": "user", "content": content}], loop_state={},
+            **_effort_config(model, config.X_MEDIA_READ_EFFORT),
+        )
+        readings = parse_media_readings(_reply_text(resp, "media read"), len(images))
+        if readings is None:
+            raise ValueError(
+                f"media read wanted {len(images)} section(s), Image 1 to "
+                f"Image {len(images)} ({_response_diagnostics(resp)})")
+        return readings
 
     @_stage("funding_scout")
     async def find_funding_leads(self, directories) -> list[dict]:

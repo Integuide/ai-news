@@ -133,6 +133,13 @@ def _lw_karma_ref(url: str) -> tuple[str, str, str] | None:
     return None
 
 
+def lw_ref(url: str) -> tuple[str, str, str] | None:
+    """Public: ``(kind, graphql_endpoint, id)`` for a LessWrong/AF post or
+    comment permalink, ``kind`` being "post" or "comment"; None otherwise.
+    The id is regex-restricted to ``[A-Za-z0-9]``, safe inside a query."""
+    return _lw_karma_ref(url)
+
+
 def is_lw_comment_url(url: str) -> bool:
     """Public predicate: a LessWrong/AF *comment* permalink — i.e. a Quick
     Take (or another comment; either way, shortform-shaped content whose own

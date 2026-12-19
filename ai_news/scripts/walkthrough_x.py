@@ -11,6 +11,10 @@ artifact to review before trusting a daily run:
   PART 4  a back-of-envelope monthly cost for the seeded account set
   PART 4b the single-status lookup's X-native content: an X Article's body,
           the quoted post, and the one-shot 400 fallback (crafted payloads)
+  PART 4c a post's pictures: X's media objects → the stored entries → one
+          read (a stand-in model, a stand-in image host) → the media block the
+          scorer and the editors see → a failed load and its one retry → an
+          editor looking at the pictures itself (view_post_images)
   PART 5  OPTIONAL live pass: resolve one handle + read its real timeline, gated
   PART 6  OPTIONAL live pass: look up one real status URL — the check that the
           live API returns the Article body and the quoted post, gated
@@ -231,6 +235,142 @@ async def part6_live_status() -> None:
     print("  'refused the Article field / quoted-post expansion' = the 400 fallback ran.")
 
 
+_PHOTO = "https://pbs.twimg.com/media/WalkthroughChart.jpg"
+_FRAME = "https://pbs.twimg.com/amplify_video_thumb/1/img/WalkthroughFrame.jpg"
+_MEDIA_SAMPLE = {
+    "data": [{"id": "1800000000000000009", "text": "Our new model, results below",
+              "created_at": "2026-06-07T15:00:00.000Z",
+              "attachments": {"media_keys": ["3_1", "13_2"]}}],
+    "includes": {"media": [
+        {"media_key": "3_1", "type": "photo", "url": _PHOTO, "alt_text": "Bar chart"},
+        {"media_key": "13_2", "type": "video", "preview_image_url": _FRAME,
+         "duration_ms": 90100},
+    ]},
+}
+_JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
+
+
+async def part4c() -> None:
+    hr("PART 4c — a post's pictures: read before scoring, shown to every judge")
+    from ai_news.llm import prompts
+    from ai_news.llm.provider import LLMProvider
+    from ai_news.models import Item, ItemStatus
+    from ai_news.pipeline import media
+
+    raw = parse_tweets(_MEDIA_SAMPLE, "lab")[0]
+    print("  X's media objects → stored entries (x.clean_media, the one door):")
+    for e in raw.media:
+        print(f"    {e}")
+
+    class Reader(LLMProvider):
+        """Stands in for ClaudeProvider.read_post_media: one (gist, detail) an image."""
+        reads_images = True
+
+        async def read_post_media(self, post_text, author, images):
+            print(f"  the model is sent {len(images)} image(s): "
+                  + ", ".join(f"{im.kind} {im.media_type}" for im in images))
+            canned = {
+                "photo": ("A bar chart: the new model at 29.3%, the last at 19.3%.",
+                          "Eight domains; the largest gain is in one, a drop in another."),
+                "video": ("A frame of a speaker at a lectern beside a slide titled "
+                          "'Results'.", ""),
+            }
+            return [canned.get(im.kind, canned["video"]) for im in images]
+
+        async def score_items(self, items, *, use_batch=None):
+            return []
+
+        async def assemble(self, *a, **k):
+            raise NotImplementedError
+
+    up = {"frame": False}
+
+    asked: list[str] = []
+
+    def host(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        asked.append(url)
+        print(f"  image host ← GET {url}")
+        if url.startswith(_FRAME) and not up["frame"]:
+            return httpx.Response(503)
+        return httpx.Response(200, content=_JPEG)
+
+    real = httpx.AsyncClient
+    media.httpx.AsyncClient = lambda *a, **k: real(*a, **{**k, "transport": httpx.MockTransport(host)})
+    try:
+        item = Item(url=raw.url, title=raw.title, summary=raw.summary, author="@lab",
+                    categories={}, engagement={x_source.X_MEDIA_KEY: raw.media},
+                    status=ItemStatus.NEW)
+        print("\n  first pass (the run's, before scoring); the frame's host is down:")
+        await media.read_post_media(Reader(), [item])
+        for e in item.engagement[x_source.X_MEDIA_KEY]:
+            print(f"    {e}")
+        print("\n  the scorer's media block (gist + detail):")
+        print("    " + prompts.media_lines(item.engagement, detail=True).rstrip().replace("\n", "\n    "))
+        print("  an editor's media block (the gist only):")
+        print("    " + prompts.media_lines(item.engagement).rstrip().replace("\n", "\n    "))
+        up["frame"] = True
+        print("  second pass (the assembly's, a reply's, or the next day's run): the")
+        print("  frame gets its one more try; the photo is settled and not fetched again:")
+        await media.read_post_media(Reader(), [item])
+        for e in item.engagement[x_source.X_MEDIA_KEY]:
+            print(f"    {e}")
+        print("\n  an editor looks itself (view_post_images, built for one call over its")
+        print("  rows; any picture with an image URL, read or not, fetched again):")
+        item.id = 1  # a stored row's id
+        kit = media.picture_toolkit([item])
+        print("  its line in the editor's tools section:")
+        print("   " + prompts.editor_pictures_fragment(kit.views.limit).replace("\n", "\n   "))
+        out = await kit.dispatch[media.VIEW_TOOL_NAME]({"item_id": "1"})
+        print("  the tool result the editor gets back:")
+        for block in out:
+            if block["type"] == "text":
+                print(f"    text: {block['text']}")
+            else:
+                print(f"    image: {block['source']['media_type']},"
+                      f" {len(block['source']['data'])} base64 characters")
+        print(f"  the journal, after the call: Assembly: the editor looked at"
+              f" {kit.views.log_line()}")
+        # A card may quote the words printed in a picture the call was shown.
+        from datetime import date
+
+        from ai_news.digest import render_issue_text
+        from ai_news.llm.provider import AssembledItem
+        from ai_news.models import Issue
+        from ai_news.pipeline.assemble import _shown_image_text
+        seen = kit.views.seen_posts()
+        print("\n  the call's picks may carry image_text, kept at attach only for a post")
+        print(f"  this call was shown a picture of (media._Views.seen_posts: {sorted(seen)}):")
+        words = "Model A  91%\nModel B  84%"
+        kept = _shown_image_text(item, AssembledItem(item_id="1", blurb="", image_text=words),
+                                 seen, None)
+        print(f"    item 1, looked at: {kept!r}")
+        other = Item(url="https://x.com/other/status/2", title="t", categories={})
+        other.id = 2
+        left = _shown_image_text(other, AssembledItem(item_id="2", blurb="",
+                                                       image_text="copied from a reading"),
+                                 seen, None)
+        print(f"    item 2, never looked at: {left!r} (an anomaly below)")
+        card = {"title": raw.title, "url": raw.url, "quote": raw.summary,
+                "author": "@lab", "source_name": "X", "image_text": kept}
+        text = render_issue_text(Issue(run_date=date(2026, 12, 19), subject="Digest: t",
+                                       quick_takes=[card]), [])
+        print("  the card in the email's text part:")
+        block = text[text.index("QUICK TAKES"):].split("———")[0].rstrip()
+        print("    " + block.replace("\n", "\n    "))
+    finally:
+        media.httpx.AsyncClient = real
+    # The stand-in host must have answered every fetch: if media.py ever stops
+    # reaching httpx.AsyncClient through its module, this part would fetch
+    # from X's real image host, so it stops here instead.
+    if not asked:
+        raise SystemExit("PART 4c: the stand-in image host was never asked; "
+                         "media.py no longer builds its client through media.httpx")
+    from ai_news.anomalies import drain_anomalies
+    for note in drain_anomalies():
+        print(f"\n  OPERATIONAL NOTES ← [{note['stage']}] {note['message']}")
+
+
 async def part5_live() -> None:
     hr("PART 5 — LIVE: resolve + read one real timeline")
     if os.getenv("WALKTHROUGH_X_STATUS"):
@@ -249,7 +389,12 @@ async def part5_live() -> None:
     items = await XAdapter().fetch_new(S(), since)
     print(f"  @{handle}: {len(items)} posts in the last 2 days")
     for it in items[:5]:
-        print(f"   • {it.published_at:%Y-%m-%d %H:%M}  {it.title[:80]}")
+        kinds = ", ".join(e["kind"] + ("" if e.get("src") else " (no image)")
+                          for e in (it.media or []))
+        print(f"   • {it.published_at:%Y-%m-%d %H:%M}  {it.title[:80]}"
+              + (f"\n     media: {kinds}" if kinds else ""))
+    print(f"  media request on: {x_source._timeline_media['ok']} (False = X refused it; "
+          "the WARNING above has X's text)")
 
 
 async def main() -> None:
@@ -258,6 +403,7 @@ async def main() -> None:
     part3()
     part4()
     await part4b()
+    await part4c()
     await part5_live()
     await part6_live_status()
     print()

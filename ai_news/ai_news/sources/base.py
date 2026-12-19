@@ -235,6 +235,10 @@ class RawItem:
     # ``Item.engagement`` and fed — whitelisted — into the scoring/assembly
     # prompts as importance evidence. None = no signals.
     engagement: dict | None = None
+    # X only: the post's attached photos, videos and GIFs (``x.post_media``
+    # entries). Ingest stores them under ``Item.engagement["x_media"]``, where
+    # ``pipeline.media`` reads each image. None for every other adapter.
+    media: list[dict] | None = None
     raw: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:

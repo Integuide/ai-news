@@ -269,6 +269,18 @@ def note_x_author(item: Item, ctx: "x_source.StatusContext") -> None:
         stamp_item(item, x_source.X_NAME_KEY, name)
 
 
+def note_x_media(item: Item, ctx: "x_source.StatusContext") -> None:
+    """Record a looked-up post's attached media on its Item (under
+    ``x.X_MEDIA_KEY``, through ``x.clean_media``) for ``pipeline.media`` to
+    read. A row that already carries media keeps its own entries: they may
+    already hold a reading."""
+    if not ctx.media or (item.engagement or {}).get(x_source.X_MEDIA_KEY):
+        return
+    entries = x_source.clean_media(ctx.media)
+    if entries:
+        stamp_item(item, x_source.X_MEDIA_KEY, entries)
+
+
 def mark_verbatim_quote(item: Item, key: str = VERBATIM_QUOTE_KEY) -> None:
     stamp_item(item, key)
 
@@ -634,6 +646,7 @@ async def ensure_verbatim_quotes(session: AsyncSession, items: list[Item]) -> se
                 continue
             it.summary = text
             note_x_author(it, ctx)
+            note_x_media(it, ctx)
             mark_verbatim_quote(it)
 
     # LessWrong Quick Takes (comment permalinks) that arrived via a tip or

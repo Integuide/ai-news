@@ -57,6 +57,15 @@ REPLY_WELCOME = "Need to reach the editor? Just reply to this email — we read 
 # "here" links the Listen page, which has the newest episode and the apps.
 PODCAST_LINE_LEAD = "Prefer to listen? Try the podcast version"
 
+# The public copy of the code, in the maintainer's words (2026-12-17):
+# "Integuide AI News is open source, view the repo on github", with GitHub's
+# own capital. A digest reader meets it once, in this footer, under the AI
+# caveat; the site has it in both footers (templates.OPEN_SOURCE_FOOTER_HTML in
+# page_shell, and server/static/index.html's copy of it).
+OPEN_SOURCE_URL = "https://github.com/Integuide/ai-news"
+OPEN_SOURCE_LEAD = "Integuide AI News is open source,"
+OPEN_SOURCE_LINK_TEXT = "view the repo on GitHub"
+
 
 def _podcast_url() -> str | None:
     return f"{config.APP_BASE_URL}{LISTEN_PATH}" if config.AUDIO_PUBLIC else None
@@ -758,6 +767,20 @@ def vibes_markdown(issue) -> str:
 _NESTED_LINE_RE = re.compile(r"^>\s*(?=[^\W\d_]|[\"\u201c\u2018'@])")
 
 
+# The line a card puts over the words it shows from its post's picture.
+IMAGE_TEXT_LABEL = "Text in the image:"
+
+
+def card_image_text(qt: dict) -> str:
+    """The words a Quick-Take card shows from its post's picture, or "" (most
+    cards; every card before 2026-12-19). Written only by
+    ``assemble._attach_quick_takes``, which holds them to a picture the
+    editor was shown itself; every surface reads them through here and
+    draws them under the post's own words, after ``IMAGE_TEXT_LABEL``."""
+    text = qt.get("image_text") if isinstance(qt, dict) else None
+    return text.strip() if isinstance(text, str) else ""
+
+
 def quote_html(text: str, *, p_attr: str = "", p_last_attr: str | None = None,
                nested_attr: str = "", nested_last_attr: str | None = None) -> str:
     """The HTML body of ONE Quick-Take quote, shared by the email card and the
@@ -1061,8 +1084,8 @@ def _release_line_html(e: dict) -> str:
 # Stored on Issue.funding (see ai_news/funding.py and docs/funding.md): the
 # opportunities this edition lists, snapshotted from the funding table at
 # assembly — ``[{"opportunity_id", "why", "name", "funder", "kind", "note",
-# "url", "deadline", "rolling"}]``, ``why`` being "new" (first listing) or
-# "closing" (the one reminder before it closes) and ``deadline`` an ISO date
+# "url", "deadline", "rolling", "size", "length", "place", ...}]``, ``why``
+# being "new" (first listing) or "closing" (the one reminder before it closes) and ``deadline`` an ISO date
 # or "". Rendered right under Notable AI Releases and before the Quick Takes
 # on every surface (the maintainer's order, 2026-12-11); hidden when the list
 # is empty. A date here was found by our own code, written out (day, month,
@@ -1084,8 +1107,8 @@ FUNDING_NO_DATE = "No date given"
 # The snapshot's text fields. A field that is not a string reads as "", and
 # the ones printed inside a line are read as one line.
 _FUNDING_TEXT_FIELDS = ("opportunity_id", "why", "funder", "kind", "note", "deadline",
-                        "deadline_quote")
-_FUNDING_ONE_LINE_FIELDS = ("name", "funder", "kind", "note")
+                        "deadline_quote", "size", "length", "place")
+_FUNDING_ONE_LINE_FIELDS = ("name", "funder", "kind", "note", "size", "length", "place")
 
 
 def funding_entries(entries) -> list[dict]:
@@ -1098,9 +1121,11 @@ def funding_entries(entries) -> list[dict]:
     string with no whitespace in it (a URL is printed raw on its own line in
     the plain-text email, so a newline in one would forge a line). Every other
     text field that is not a string becomes "", ``rolling`` is true only for a
-    real ``True`` (a stored "false" is not rolling), and ``name``, ``funder``,
-    ``kind`` and ``note`` have their whitespace collapsed to single spaces, so
-    no line can carry a line break into the plain-text email or the MCP text.
+    real ``True`` (a stored "false" is not rolling), ``fact_quotes`` keeps only
+    its lists of strings, and the one-line fields (``name``, ``funder``,
+    ``kind``, ``note`` and the three facts) have their whitespace collapsed to
+    single spaces, so no line can carry a line break into the plain-text email
+    or the MCP text.
     Returns new dicts; the stored list is never mutated."""
     if not isinstance(entries, list):
         return []
@@ -1120,9 +1145,19 @@ def funding_entries(entries) -> list[dict]:
                 line[key] = ""
         for key in _FUNDING_ONE_LINE_FIELDS:
             line[key] = " ".join(line[key].split())
+        quotes = line.get("fact_quotes")
+        line["fact_quotes"] = {
+            k: [q for q in v if isinstance(q, str)]
+            for k, v in (quotes.items() if isinstance(quotes, dict) else ()) if isinstance(v, list)}
         if line["name"]:
             out.append(line)
     return out
+
+
+def funding_facts(e: dict) -> list[str]:
+    """A gated line's size, length and place, in that order, blanks left
+    out. An edition from before migration 0044 has none: its note carries them."""
+    return [v for v in (e.get("size"), e.get("length"), e.get("place")) if v]
 
 
 def _issue_funding(issue) -> list[dict]:
@@ -1172,8 +1207,9 @@ def funding_numbered(entries: list[dict]) -> list[tuple[int, dict]]:
 
 def funding_tail(e: dict, *, closing: bool = False) -> tuple[str, str]:
     """What follows the dash on an opportunity's line, as (note, when): the
-    one-clause note ending in a full stop ("" on a reminder, which is the
-    short form, and when the row has none) and the closing phrase
+    one-clause note, then the size, length and place our code read from the
+    page, each ending in a full stop ("" on a reminder, which is the
+    short form, and when the row has neither) and the closing phrase
     (``funding_when``, with the weekday on a reminder; "" when the page gave
     no date and the row is not rolling, so an undated line ends at its note).
     Every surface builds its line from these two, so they cannot word a date
@@ -1182,7 +1218,10 @@ def funding_tail(e: dict, *, closing: bool = False) -> tuple[str, str]:
     rolling = bool(e.get("rolling"))
     dated = funding_deadline(e.get("deadline")) is not None
     when = funding_when(e.get("deadline"), rolling, weekday=closing) if dated or rolling else ""
-    return (f"{note}." if note else ""), (f"{when}." if when else "")
+    facts = "" if closing else RELEASE_SEP.join(funding_facts(e))
+    # "Washington, D.C." brings its own full stop.
+    note = " ".join(part if part.endswith(".") else f"{part}." for part in (note, facts) if part)
+    return note, (f"{when}." if when else "")
 
 
 def _funding_who(e: dict) -> list[str]:
@@ -1347,6 +1386,12 @@ def render_issue_text(
             lines.append(f'{i}. "' + "\n".join(
                 f"   {ln}" if ln else "" for ln in quote.split("\n")
             ).lstrip() + '"')
+            image_text = card_image_text(qt)
+            if image_text:
+                lines.append(f"   {IMAGE_TEXT_LABEL}")
+                lines.append('   "' + "\n".join(
+                    f"   {ln}" if ln else "" for ln in image_text.split("\n")
+                ).lstrip() + '"')
             attribution = _quick_take_attribution(qt)
             if attribution:
                 lines.append(f"   {attribution}")
@@ -1429,6 +1474,7 @@ def render_issue_text(
     lines += ["—" * 3, AI_CAVEAT]
     if not email_footer:
         return "\n".join(lines)
+    lines.append(f"{OPEN_SOURCE_LEAD} {OPEN_SOURCE_LINK_TEXT}: {OPEN_SOURCE_URL}")
     lines.append(REPLY_WELCOME)
     podcast = _podcast_url()
     if podcast:
@@ -1524,6 +1570,15 @@ def _quick_take_html(qt: dict) -> str:
                        p_attr=_QT_P_STYLE, p_last_attr=_QT_P_LAST_STYLE,
                        nested_attr=_QT_NESTED_STYLE,
                        nested_last_attr=_QT_NESTED_LAST_STYLE)
+    image_text = card_image_text(qt)
+    if image_text:
+        # The picture's words, set off like a passage the author quotes.
+        quote += (f'<p style="font-size:13px;{_MUTED};margin:10px 0 4px">'
+                  f'{escape(IMAGE_TEXT_LABEL)}</p>'
+                  + quote_html(image_text, p_attr=_QT_NESTED_STYLE,
+                               p_last_attr=_QT_NESTED_LAST_STYLE,
+                               nested_attr=_QT_NESTED_STYLE,
+                               nested_last_attr=_QT_NESTED_LAST_STYLE))
     parts = [f'<blockquote style="{_QT_CARD_STYLE}">{quote}']
     attribution = escape(_quick_take_attribution(qt))
     href = _href(qt.get("url"))
@@ -1942,10 +1997,14 @@ def render_issue_html(
         f'{escape(PODCAST_LINE_LEAD)} <a href="{escape(podcast, quote=True)}" '
         f'style="{_LINK_STYLE}">here</a>.<br>'
     ) if podcast else ""
+    open_source = (
+        f'{escape(OPEN_SOURCE_LEAD)} <a href="{escape(OPEN_SOURCE_URL, quote=True)}" '
+        f'style="{_LINK_STYLE};white-space:nowrap">{escape(OPEN_SOURCE_LINK_TEXT)}</a>.'
+    )
     parts.append(
         '<hr style="border:none;border-top:1px solid #d8dee4;margin:28px 0 12px">'
         f'<p style="font-size:13px;{_MUTED};margin:0">'
-        f"{escape(AI_CAVEAT)}<br>{escape(REPLY_WELCOME)}<br>{listen}"
+        f"{escape(AI_CAVEAT)}<br>{open_source}<br>{escape(REPLY_WELCOME)}<br>{listen}"
         f"{subscribe}<br>{links}</p>"
     )
     body = "\n".join(parts)

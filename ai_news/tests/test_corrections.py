@@ -935,13 +935,13 @@ def test_an_optional_field_is_taken_off_only_by_naming_it():
     result = _parse_correction_result({
         "note": "n",
         "stories": [{"item_id": "a" * 32, "clear": ["blurb", "title"]}],
-        "quick_takes": [{"url": CARD_URL, "clear": ["blurb", "quote", "excerpt"]}],
+        "quick_takes": [{"url": CARD_URL, "clear": ["blurb", "quote", "excerpt", "image_text"]}],
         "releases": [{"url": "https://blog.google/argon", "name": "Argon", "cost": "$3 per MTok",
                       "clear": ["aa_score", "cost", "note", "<a field to take off>"]}],
         "icymi": [{"url": ICYMI_URL, "clear": ["blurb"]}],
     }, _full_input())
     assert result.stories == [] and result.icymi == []
-    assert result.quick_takes == [{"url": CARD_URL, "blurb": ""}]
+    assert result.quick_takes == [{"url": CARD_URL, "blurb": "", "image_text": ""}]
     assert result.releases == [{"url": "https://blog.google/argon", "name": "Argon",
                                 "aa_score": "", "cost": "$3 per MTok"}]
     # Not a list of names: nothing is cleared.
@@ -987,6 +987,66 @@ async def test_a_named_clear_takes_the_score_off_the_line_and_says_so(session, m
     (change,) = issue.corrections[0]["changes"]
     assert (change["field"], change["before"], change["after"]) == ("score", "AA 71", "")
     assert "before: AA 71\n   after:  (nothing)" in fake.sent[0]["text"]
+
+
+async def test_a_named_clear_takes_a_cards_picture_words_off_and_says_so(session, monkeypatch):
+    """The words a card showed from its post's picture are the poster's, as
+    the editor read them: a correction takes them off by name, never
+    rewords them; the rest of the card stays."""
+    monkeypatch.setattr(config, "REVIEW_EMAIL", REVIEWER)
+    issue = await _seed_edition(session)
+    issue.quick_takes = [{**issue.quick_takes[0], "image_text": "Revenue: $30 billion"},
+                         *issue.quick_takes[1:]]
+    await session.flush()
+    prompt = prompts.format_correction_user_prompt(
+        run_date=str(RUN), subject=issue.subject, stories=[], request="r",
+        quick_takes=issue.quick_takes)
+    assert "text from the post's picture: <external_content>Revenue: $30 billion" in prompt
+    clear = _Scripted({"note": "The figure read off the card's picture was wrong.",
+                       "quick_takes": [{"url": CARD_URL, "image_text": "Revenue: $3 billion",
+                                        "clear": ["image_text"]}]})
+    await review.record_reply(session, token=TOKEN, sender=REVIEWER,
+                              body="Correction: that card misread the picture")
+    await session.commit()
+    fake = _FakeMailgun()
+    await corrections.apply_corrections(session, provider=clear, client=fake)
+    card = issue.quick_takes[0]
+    assert "image_text" not in card and card["quote"] == QUOTE
+    (change,) = issue.corrections[0]["changes"]
+    assert (change["field"], change["before"], change["after"]) == (
+        "text from the image", "Revenue: $30 billion", "")
+
+
+def test_a_correction_that_rewords_a_cards_picture_words_is_refused_out_loud():
+    """The words are the poster's: new ones are refused with a note (the
+    editor's own note would otherwise claim a fix that never happened), and
+    the prompt says so beside the quote's own rule."""
+    data = _full_input()
+    result = _parse_correction_result({"note": "Fixed a figure in a card's image text.",
+                                       "quick_takes": [{"url": CARD_URL,
+                                                        "image_text": "Revenue: $3 billion"}]},
+                                      data)
+    assert result.quick_takes == []
+    assert any("can only take that text off" in r for r in result.refused)
+    assert 'The text a card shows from its post\'s picture can only be taken off' in (
+        " ".join(prompts.CORRECTION_SYSTEM_PROMPT.split()))
+
+
+async def test_a_removed_card_keeps_its_picture_words_in_the_record(session, monkeypatch):
+    monkeypatch.setattr(config, "REVIEW_EMAIL", REVIEWER)
+    issue = await _seed_edition(session)
+    issue.quick_takes = [{**issue.quick_takes[0], "image_text": "Revenue: $30 billion"},
+                         *issue.quick_takes[1:]]
+    await session.flush()
+    remove = _Scripted({"note": "A card was removed.",
+                        "quick_takes": [{"url": CARD_URL, "remove": True}]})
+    await review.record_reply(session, token=TOKEN, sender=REVIEWER,
+                              body="Correction: remove that card")
+    await session.commit()
+    await corrections.apply_corrections(session, provider=remove, client=_FakeMailgun())
+    (change,) = issue.corrections[0]["changes"]
+    assert change["op"] == "removed"
+    assert change["before"]["image_text"] == "Revenue: $30 billion"
 
 
 def _long(host: str, tail: str = "") -> str:

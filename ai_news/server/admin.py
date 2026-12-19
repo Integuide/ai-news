@@ -1048,6 +1048,10 @@ async def overview(
             "mailgun_domain": mg_domain,
             "from_address": from_address,
             "maintainer_email": config.MAINTAINER_EMAIL or None,
+            # Where contact-form messages go, and where a reader's reply to an
+            # edition goes (the digest's Reply-To): masked for the read token.
+            "contact_email": config.CONTACT_EMAIL or None,
+            "digest_reply_to": config.DIGEST_REPLY_TO or None,
             "app_base_url": config.APP_BASE_URL,
             # The model that actually runs: GPT-6 Luna when its key and id are
             # set (the Claude model is then its per-call fallback).
@@ -1758,8 +1762,11 @@ async def costs(
     carry the charge OpenRouter reported, and their ``web_search_requests`` is
     a QUERY count, not billed searches. Days are editorial (Sydney) dates,
     matching ``Issue.run_date``. Each ``series`` day carries its own
-    ``by_stage`` (dollars, calls and output tokens, costliest first), so a day
-    far above its neighbours can be put down to a stage from one request.
+    ``by_stage`` (dollars, calls, output tokens and the two cache counts,
+    costliest first), so a day far above its neighbours can be put down to a
+    stage from one request, and to what that stage paid for: cache writes
+    cost 50 times a cache read on Fable 5.2, and a day row with dollars and
+    output alone could not say which of the two a dear day was.
     """
     days = max(1, min(days, 365))
     today = config.editorial_today()
@@ -1823,11 +1830,16 @@ async def costs(
             day = r.run_date.isoformat()
             by_day[day] = by_day.get(day, 0.0) + r.cost_usd
             ds = day_stage.setdefault(day, {}).setdefault(
-                r.stage, {"cost_usd": 0.0, "calls": 0, "output_tokens": 0}
+                r.stage, {
+                    "cost_usd": 0.0, "calls": 0, "output_tokens": 0,
+                    "cache_write_tokens": 0, "cache_read_tokens": 0,
+                },
             )
             ds["cost_usd"] += r.cost_usd
             ds["calls"] += 1
             ds["output_tokens"] += r.output_tokens
+            ds["cache_write_tokens"] += r.cache_write_tokens
+            ds["cache_read_tokens"] += r.cache_read_tokens
         if r.run_date == today:
             period["today"] += r.cost_usd
         if r.run_date >= week_start:
@@ -2791,7 +2803,9 @@ async def funding_table(
                 "id": str(r.id), "state": states[r.id], "name": r.name, "funder": r.funder,
                 "kind": r.kind, "note": r.note, "url": r.url,
                 "deadline": _iso(r.deadline), "deadline_quote": r.deadline_quote,
-                "rolling": bool(r.rolling), "first_seen_at": _iso(r.first_seen_at),
+                "rolling": bool(r.rolling), "size": r.size, "length": r.length,
+                "place": r.place, "fact_quotes": r.fact_quotes,
+                "first_seen_at": _iso(r.first_seen_at),
                 "last_read_at": _iso(r.last_read_at), "read_failures": r.read_failures or 0,
                 "announced_issue_id": _sid(r.announced_issue_id),
                 "reminded_issue_id": _sid(r.reminded_issue_id),

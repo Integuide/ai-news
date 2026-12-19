@@ -567,6 +567,16 @@ def test_durability_bar_names_the_2026_10_02_shapes():
     assert "a MAJOR advance" in p and "a review of MANY such results" in p
     assert "answering one named challenge or open problem is not" in p
     assert "resolves a named open problem or changes the trajectory" not in p
+    # Retro 2026-12-18: "a result the field thought out of reach" let two
+    # more through in one week (a check of earlier proofs on 12-16, an
+    # impractical attack on 12-17) after the maintainer's 12-06 rule that a
+    # solved problem is no longer news by itself. The test is consequences.
+    flat = " ".join(p.split())
+    assert "a result the field thought out of reach" not in flat
+    assert ("one with direct practical or dangerous consequences, such as a "
+            "break of cryptography in use or a result on the scale of P versus NP") in flat
+    assert ("however hard the field thought it, and neither is an attack with no "
+            "practical use or a check that confirms an earlier proof") in flat
     assert "More DETAIL on an incident or result we" in p
     assert "a reproduction or" in p and "simulation of the incident" in p
 
@@ -709,6 +719,7 @@ def _filled_assembly_system(**over):
         + prompts.ASSEMBLY_EDITOR_SEARCH_ADDENDUM.replace("{max_new}", "2")
         + prompts.ASSEMBLY_EDITOR_FETCH_ADDENDUM
         + prompts.EDITOR_TOOLS_ADDENDUM
+        + prompts.editor_pictures_fragment(6)
     )
 
 
@@ -722,7 +733,8 @@ def test_no_fill_token_survives_in_any_shipped_system_prompt():
     filled = {
         "assembly": _filled_assembly_system(),
         "revise": prompts.revise_system_prompt(2, 6)
-        + prompts.ASSEMBLY_EDITOR_FETCH_ADDENDUM + prompts.EDITOR_TOOLS_ADDENDUM,
+        + prompts.ASSEMBLY_EDITOR_FETCH_ADDENDUM + prompts.EDITOR_TOOLS_ADDENDUM
+        + prompts.editor_pictures_fragment(6),
         "checkin": prompts.CHECKIN_SYSTEM_PROMPT.replace("{max_links}", "3"),
         "vibes": prompts.vibes_system_prompt(6) + prompts.VIBES_TOOLS_ADDENDUM,
         "vibes_no_links": prompts.vibes_system_prompt(0),
@@ -1139,8 +1151,18 @@ def test_assembly_prompt_carries_the_2026_09_25_bars():
     assert "A release's home is its line in step 8's Notable AI Releases" in p
     # Noisy figures and floated proposals are talk, not decisions.
     assert "a prolific talker's announcement on a" in p
-    # (retro 10-30 narrowed "a bill" to a national one; a state bill is talk.)
-    assert "a national bill actually introduced, an" in p
+    # (retro 10-30 narrowed "a bill" to a national one; a state bill is talk.
+    # Retro 12-18 narrowed it again, to one with a real prospect of becoming
+    # law: on 12-15 the maintainer cut a Senate bill introduced three weeks
+    # before its Congress ended, "if it's not likely to advance to law in
+    # the near future".)
+    flat = " ".join(p.split())
+    assert "a national bill actually introduced" not in flat
+    assert ("an order signed, a body created with real power, or a national "
+            "bill with a real prospect of becoming law is a decision, not talk") in flat
+    assert ("a national bill introduced with no path to a vote is still a "
+            "proposal, and so is a bill only introduced in a single US state, "
+            "unless it is a California bill") in flat
     # Known-class incidents; a rogue agent is the new class.
     assert "an incident in which nothing" in p
     assert "is a new class, and news" in p
@@ -1279,8 +1301,10 @@ def test_prompts_carry_the_2026_10_30_retro_rules():
     # headlined by the availability (memo 10-15 → 10-28).
     assert "GENERAL AVAILABILITY" in a
     assert a.index("GENERAL AVAILABILITY") < a.index("Low-impact process news")
-    # A state bill is still a proposal; a national one stays a decision.
-    assert "a bill only introduced in a single US state is still a proposal" in flat
+    # A state bill is still a proposal; a national one is a decision when it
+    # has a real prospect of becoming law (retro 12-18).
+    assert ("is still a proposal, and so is a bill only introduced in a single "
+            "US state") in flat
     assert "still a proposal until it passes" not in flat
     # The lens no longer calls every safety-research grant "major" news
     # (memo 10-16 → 10-29), and anchors "medium-sized" on the 10-15 example.
@@ -1515,6 +1539,28 @@ def test_checkin_look_back_is_significant_when_the_story_changed_meaning():
     assert "has the reader seen this yet?" not in flat
 
 
+def test_checkin_significant_is_a_development_of_the_story_not_its_subject():
+    """Retro 2026-12-18. After the 12-11 fix the flag still ran high: on
+    12-15 and 12-18 the maintainer moved four entries to "No significant
+    updates", and each one's own hindsight line said nothing had followed
+    from the story itself while its subject had moved through other work
+    (an active research thread, louder criticism from others, bigger
+    demonstrations elsewhere). The flag's false side names that shape, and
+    the rule ends on the test in one line."""
+    flat = " ".join(prompts.CHECKIN_SYSTEM_PROMPT.split())
+    shape = ("movement in the story's wider subject that came through other "
+             "people's work and not from this story")
+    assert shape in flat
+    bar = "The bar is a development of this story, not of its subject."
+    assert bar in flat
+    # Both sit inside the flag's own rule, the false side before the true.
+    start = flat.index('"significant": whether the update is worth')
+    assert start < flat.index(shape) < flat.index("Set it true when") < flat.index(bar) < flat.index(
+        "Place your follow-up links")
+    # The look-back case of 12-11 is still there: what a story LED to counts.
+    assert "show what it led to (the look-back case under TOPIC COOLDOWN)" in flat
+
+
 def test_duty_e_names_verdict_wording_and_the_other_reading():
     """Retro 2026-12-11. Four mornings in six the reviewer took a verdict out
     of a blurb or a card's note: a model "caught" doing what he read as good,
@@ -1554,6 +1600,30 @@ def test_release_register_states_the_maintainers_bar():
     assert "at any price tier IS a line" in flat
     assert "and in any modality, IS a line" not in flat
     assert "Include every release that clears this bar" in flat
+
+
+def test_release_bar_counts_a_capability_in_any_form_and_no_music_model():
+    """Retro 2026-12-18. On 12-15 the maintainer added a release the first
+    exclusion had kept out (an interface on an existing model, doing computer
+    use far faster than before) and on 12-16 cut a music model the modality
+    rule had let in: "Notable release means some unexpected or significant
+    capability (e.g. the fast computer use one from yesterday), a competitive
+    LLM somewhere on the public or open source pareto frontier for
+    intelligence / cost, and maybe frontier image or video models", and "I
+    don't think new music models are worth covering". The capability half of
+    the bar now holds whatever form the release ships in, the first exclusion
+    is the mode or product WITHOUT one, and the fourth names music."""
+    flat = " ".join(prompts.ASSEMBLY_SYSTEM_PROMPT.split())
+    any_form = ("in whatever form it ships: a mode or product that does what no "
+                "released system could")
+    assert any_form in flat
+    assert flat.index("a striking specialised capability") < flat.index(any_form) < flat.index(
+        "Four shapes are not lines")
+    assert ("or a product built around existing models, that brings no such "
+            "capability (a live avatar") in flat
+    assert "a music model from anyone, and likewise a coding or other single-purpose model" in flat
+    # Voice, image and video still count at the top of the modality.
+    assert "the top of its own modality (voice, image, video) is a line" in flat
 
 
 def test_roon_is_an_openai_employee_on_the_reviewers_word():
@@ -1624,7 +1694,7 @@ def test_the_scout_summary_carries_the_reader_voice_guard_after_its_selection_ru
     assert "item summaries" in prompts.READER_VOICE_GUARD
 
 
-def test_the_reader_voice_guard_keeps_the_audience_out_and_news_about_governments_in():
+def test_the_reader_voice_guard_allows_reporting_on_governments():
     """The guard tells the model never to name or address the readers, and
     reporting ON a government or its officials stays allowed."""
     g = prompts.READER_VOICE_GUARD
@@ -1679,3 +1749,36 @@ def test_no_prompt_quotes_the_reviewer_or_dates_a_rule():
     assert date.search("(2026-11-19: a standard edition is 2-4 stories)")
     assert said.search('(the reviewer, 10-17: "too long")')
     assert said.search("the maintainer's standing ask is that you consider it")
+
+
+def test_duty_b_welcomes_mind_like_words_for_a_model():
+    """Retro 2026-12-18. The maintainer's ask of 12-03: summaries and
+    explanations should be very willing to personify models where that is
+    clearer ("If models want this", "Claude likes that"). The memo carried it
+    for its whole 14-day window (12-04 to 12-17) with no repeat ask, and the
+    line left the memo on 12-18, so the rule moves into the blurb duty."""
+    flat = " ".join(prompts.ASSEMBLY_SYSTEM_PROMPT.split())
+    rule = ("Mind-like words for a model (what it wants, likes, believes or is "
+            "trying to do) are welcome wherever they are the clearest way to say it")
+    assert rule in flat
+    assert flat.index("(b) PLAIN LANGUAGE") < flat.index(rule) < flat.index("(c) TRAJECTORY")
+
+
+def test_authors_lesswrong_post_is_the_storys_link():
+    """Retro 2026-12-18. The maintainer, 12-04, adding two research posts by
+    their LessWrong links: "Prefer LessWrong links instead of first party
+    links as the main one (bc comments and karma), but reference the tweet
+    thread". The memo carried it from 12-06 and the drafts followed it (five
+    research stories linked on LessWrong from 12-12 to 12-18, none
+    relinked); the reply leaves the memo's window on 12-18. Step 1 keeps the
+    authors' own post, and the search addendum's primary-source upgrade
+    leaves such a post alone."""
+    flat = " ".join(prompts.ASSEMBLY_SYSTEM_PROMPT.split())
+    rule = ("When a research piece's authors have also posted it to LessWrong or "
+            "the Alignment Forum, keep that post as the story's link")
+    assert rule in flat
+    assert "link the authors' own page or thread in the blurb" in flat
+    assert flat.index("the **primary source**") < flat.index(rule) < flat.index("2. **Prioritise**")
+    addendum = " ".join(prompts.ASSEMBLY_EDITOR_SEARCH_ADDENDUM.split())
+    assert ("a research piece's own post on LessWrong or the Alignment Forum, put "
+            "there by its authors, is primary and stays as it is") in addendum

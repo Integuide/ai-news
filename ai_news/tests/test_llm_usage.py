@@ -241,6 +241,7 @@ def test_stage_label_map_pins_every_public_method():
         "audio_script": "audio_script",
         "read_funding_page": "funding_read",
         "find_funding_leads": "funding_scout",
+        "read_post_media": "media_read",
     }
     got = {
         m: getattr(getattr(ClaudeProvider, m), "_usage_stage", None)
@@ -521,11 +522,13 @@ async def test_costs_endpoint_aggregates(session):
     session.add_all([
         LlmUsage(**_record(run_date=today, stage="scoring", cost_usd=1.0)),
         LlmUsage(**_record(run_date=today, stage="assembly", cost_usd=1.5,
-                           web_search_requests=4, model="claude-fable-5", batch=False)),
+                           web_search_requests=4, model="claude-fable-5", batch=False,
+                           cache_write_tokens=215_000, cache_read_tokens=400_000)),
         # An Opus failover segment inside the same stage — the per-model split
         # must separate its dollars from the primary model's.
         LlmUsage(**_record(run_date=today, stage="assembly", cost_usd=0.5,
-                           model="claude-opus-4-8", batch=False)),
+                           model="claude-opus-4-8", batch=False,
+                           cache_write_tokens=5_000, cache_read_tokens=30_000)),
         LlmUsage(**_record(run_date=today - timedelta(days=10), stage="scoring", cost_usd=5.0)),
         # Outside the 30-day window entirely.
         LlmUsage(**_record(run_date=today - timedelta(days=40), stage="scoring", cost_usd=99.0)),
@@ -565,13 +568,25 @@ async def test_costs_endpoint_aggregates(session):
     # Each day says which stages its dollars went to, costliest first: the
     # window's by_stage can't say which stage made one day dear (the weekly
     # spend review could not place 2026-12-11's $38.76 from the window alone).
+    # Each row carries the day's cache writes and reads for the stage too: on
+    # 2026-12-18 assembly cost $20.97 over four calls, $16.49 of it not
+    # output, and dollars, calls and output could not say whether the prompt
+    # was written again or only read more.
     assert series[-1]["by_stage"] == [
-        {"stage": "assembly", "cost_usd": 2.0, "calls": 2, "output_tokens": 200},
-        {"stage": "scoring", "cost_usd": 1.0, "calls": 1, "output_tokens": 100},
+        {"stage": "assembly", "cost_usd": 2.0, "calls": 2, "output_tokens": 200,
+         "cache_write_tokens": 220_000, "cache_read_tokens": 430_000},
+        {"stage": "scoring", "cost_usd": 1.0, "calls": 1, "output_tokens": 100,
+         "cache_write_tokens": 0, "cache_read_tokens": 0},
     ]
     assert series[-11]["by_stage"] == [
-        {"stage": "scoring", "cost_usd": 5.0, "calls": 1, "output_tokens": 100},
+        {"stage": "scoring", "cost_usd": 5.0, "calls": 1, "output_tokens": 100,
+         "cache_write_tokens": 0, "cache_read_tokens": 0},
     ]
+    # The days' cache counts add up to the window's, like their dollars.
+    for key in ("cache_write_tokens", "cache_read_tokens"):
+        assert sum(
+            row[key] for d in series for row in d["by_stage"]
+        ) == body["totals"][key]
     # A day with no spend has an empty list, and the days add up to the window.
     assert series[-2] == {
         "date": (today - timedelta(days=1)).isoformat(), "cost_usd": 0.0, "by_stage": [],

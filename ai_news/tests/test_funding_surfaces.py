@@ -191,9 +191,10 @@ async def test_grants_is_an_indexable_shell_page_under_archive(session, monkeypa
 
 async def test_grants_escapes_every_third_party_string_and_gates_its_hrefs(session):
     await _announced(session, HOSTILE_NAME, note=HOSTILE_NOTE, deadline_quote=HOSTILE_QUOTE,
-                     funder='<i>Funder</i>', kind='"kind"', url=HOSTILE_URL)
+                     funder='<i>Funder</i>', kind='"kind"', url=HOSTILE_URL,
+                     size="<b >$5</b>", length="<img>", place="<script>alert(1)</script>")
     html = await _grants(session)
-    assert "<script>alert" not in html and "<img" not in html and "<b " not in html
+    assert "<script>alert" not in html and "<img" not in html and "<b >" not in html
     assert "<i>Funder</i>" not in html and "&lt;i&gt;Funder&lt;/i&gt;" in html
     assert "javascript:" not in html
     assert "&lt;script&gt;" in html and "&lt;img src=x" in html
@@ -218,9 +219,8 @@ async def test_grants_groups_run_by_month_then_rolling_then_undated_then_closed(
     assert f"<h2>Closing in {soon:%B %Y}</h2>" in html
     assert html.index("Soon Prize") < html.index("Later Grant") < html.index(
         "Rolling Fund") < html.index("Undated Fellowship") < html.index("Closed Grant")
-    # An open date reads as the weekday and the day under its month's head.
-    assert f'<span class="rel-dow">{soon:%a}</span> <time datetime="{soon.isoformat()}">' \
-           f"{soon.day} {soon:%b}</time>" in html
+    # Every date reads the same way, weekday to year, under any head.
+    assert f'<time datetime="{soon.isoformat()}">{soon:%a} {soon.day} {soon:%b %Y}</time>' in html
 
 
 async def test_grants_closed_rows_keep_their_order_and_show_the_year(session):
@@ -244,8 +244,216 @@ async def test_grants_closed_rows_keep_their_order_and_show_the_year(session):
         "Last Year Grant")
     shown = re.findall(r'<time datetime="([^"]+)">([^<]+)</time>', closed)
     expected = [funding.closed_on(r) for r in (early, recent, old)]
-    assert shown == [(d.isoformat(), f"{d.day} {d:%b %Y}") for d in expected]
+    assert shown == [(d.isoformat(), f"{d:%a} {d.day} {d:%b %Y}") for d in expected]
     assert 'class="rel-dow"' not in closed
+
+
+def _rows(html: str) -> dict[str, str]:
+    """The rows of a /grants page by name."""
+    return {re.search(r'rel-name"[^>]*>([^<]+)<', r).group(1): r
+            for r in re.findall(r'<article class="grant">.*?</article>', html)}
+
+
+def _facts(row: str) -> list[tuple[str, str]]:
+    """A row's labelled lines as read: the label, then its text."""
+    return [(label, re.sub("<[^>]+>", "", re.sub("<p .*?</p>", "", value)))
+            for label, value in re.findall("<dt>(.*?)</dt><dd>(.*?)</dd>", row)]
+
+
+async def test_every_row_on_grants_has_its_labelled_facts_in_one_order(session):
+    """The tag first, then the name, the funder, and one labelled line a fact
+    in one order in every section; a missing fact has no line at all."""
+    await _announced(session, "Dated", deadline=date(2099, 1, 3), size="$20k", length="12 weeks",
+                     place="London, remote")
+    await _announced(session, "Ongoing", deadline=None, rolling=True, length="1–2 years",
+                     deadline_quote="Applications are rolling.")
+    await _announced(session, "Bare", deadline=None, deadline_quote=None, note="")
+    await _announced(session, "Over", deadline=date(2026, 1, 5), size="$10k",
+                     deadline_quote="Closes 5 January 2026.")
+    await _announced(session, "Pulled", deadline=date(2099, 2, 1), deadline_quote=QUOTE,
+                     closed_at=datetime(2026, 2, 2, 3, tzinfo=timezone.utc),
+                     closed_reason="page_closed")
+    rows = _rows(await _grants(session))
+    assert set(rows) == {"Dated", "Ongoing", "Bare", "Over", "Pulled"}
+    for r in rows.values():
+        assert r.startswith('<article class="grant"><span class="rel-kind">')
+        order = [r.index(c) for c in ('"rel-kind"', '"rel-title"', '"grant-funder"',
+                                      '"grant-facts"') if c in r]
+        assert order == sorted(order)
+    who = ("For", "Interpretability researchers")
+    assert _facts(rows["Dated"]) == [
+        ("Deadline", "Sat 3 Jan 2099"), ("Amount", "$20k"), ("Length", "12 weeks"),
+        ("Where", "London, remote"), who]
+    assert '<time datetime="2099-01-03">Sat 3 Jan 2099</time></summary>' in rows["Dated"]
+    assert _facts(rows["Ongoing"]) == [("Deadline", "Rolling"), ("Length", "1–2 years"), who]
+    assert "“Applications are rolling.”" in rows["Ongoing"]
+    assert _facts(rows["Bare"]) == [] and "grant-facts" not in rows["Bare"]
+    # Closed: the day it closed, with the sentence only when that day is the sentence's.
+    assert _facts(rows["Over"]) == [("Closed", "Mon 5 Jan 2026"), ("Amount", "$10k"), who]
+    assert "“Closes 5 January 2026.”" in rows["Over"]
+    assert _facts(rows["Pulled"]) == [("Closed", "Mon 2 Feb 2026"), who]
+    assert "grant-quote" not in rows["Pulled"]
+
+
+@pytest.mark.parametrize("note, shown", [
+    ("for PhD students", "PhD students"),
+    ("For teams of one or two", "Teams of one or two"),
+    ("open to anyone aged 18 or over", "Anyone aged 18 or over"),
+    ("foreign researchers", "Foreign researchers"),
+    ("researchers, for now", "Researchers, for now"),
+    ("", ""),
+])
+def test_who_it_is_for_reads_after_its_label(note, shown):
+    assert templates._grant_who(note) == shown
+
+
+async def test_a_row_waiting_for_its_first_facts_read_keeps_its_whole_note(session):
+    await _announced(session, "Old", note="for anyone; up to $20,000", fact_quotes=None)
+    facts = _facts(_rows(await _grants(session))["Old"])
+    assert [label for label, _ in facts] == ["Deadline", "For"]
+    assert facts[1][1] == "Anyone; up to $20,000"
+
+
+async def test_the_heading_stands_alone(session):
+    """No description under it: the page says what it is (the maintainer, 2026-12-18)."""
+    await _announced(session)
+    html = await _grants(session)
+    assert '<div class="archive-intro"><h1>Funding and Fellowships</h1></div>' in html
+    assert 'class="lede"' not in html
+
+
+# --- /grants: the search, the type and the order ---------------------------------------------
+
+
+def _section(html: str, anchor: str) -> list[str]:
+    """The names under one head of the page, [] when it has no such head."""
+    m = re.search(f'<section class="rel-month" id="{anchor}">.*?</section>', html)
+    return list(_rows(m.group())) if m else []
+
+
+def _said(html: str) -> str:
+    m = re.search('<p class="search-summary">(.*?)</p>', html)
+    return re.sub("<[^>]+>", "", m.group(1)) if m else ""
+
+
+async def _listing(session):
+    soon = TODAY + timedelta(days=10)
+    await _announced(session, "Soon Fellowship", deadline=soon, size="€3,000/month",
+                     length="12 weeks", place="Tübingen")
+    await _announced(session, "Later Grant", kind="grant", deadline=TODAY + timedelta(days=200),
+                     size="Up to $100k/year", length="1–2 years")
+    await _announced(session, "Rolling Grant", kind="grant", deadline=None, rolling=True,
+                     deadline_quote=None, size="$20k–$200k")
+    await _announced(session, "Silent Grant", kind="grant", deadline=None, deadline_quote=None)
+    await _announced(session, "Shut Grant", kind="grant", deadline=TODAY - timedelta(days=9),
+                     size="$90k")
+
+
+async def test_grants_with_no_choice_lists_everything_and_is_indexed(session):
+    await _listing(session)
+    resp = await archive_routes.grants(session)
+    html = _body(resp)
+    assert list(_rows(html)) == ["Soon Fellowship", "Later Grant", "Rolling Grant", "Silent Grant",
+                                 "Shut Grant"]
+    assert _said(html) == "" and "x-robots-tag" not in resp.headers
+
+
+async def test_sorted_by_amount_the_same_rows_come_largest_first(session):
+    """An order hides nothing: every open row is still there, those with no
+    amount under their own head, and the closed ones last as ever."""
+    await _listing(session)
+    await _announced(session, "Odd Prize", kind="prize", deadline=TODAY, size="¥900k")
+    await _announced(session, "Small Programme", kind="programme", deadline=TODAY, size="$5,000")
+    resp = await archive_routes.grants(session, sort="amount")
+    html = _body(resp)
+    # Up to $100k a year for two years and $20k–$200k both come to 200k: the
+    # earlier deadline first. €3,000 a month for 12 weeks is about $9,500. A sum
+    # with no total (yen or yuan?) ends the list.
+    assert _section(html, "by-amount") == ["Later Grant", "Rolling Grant", "Soon Fellowship",
+                                           "Small Programme", "Odd Prize"]
+    assert _section(html, "no-amount") == ["Silent Grant"]
+    assert list(_rows(html))[-1] == "Shut Grant" and len(_rows(html)) == 7
+    assert "Closing in" not in html and _said(html) == ""
+    assert sorted(_rows(html)) == sorted(_rows(_body(await archive_routes.grants(session))))
+    assert resp.headers["x-robots-tag"] == "noindex"
+
+
+async def test_the_type_counts_a_programme_as_a_fellowship_and_a_prize_as_a_grant(session):
+    await _listing(session)
+    await _announced(session, "A Prize", kind="prize", deadline=None, deadline_quote=None)
+    await _announced(session, "A Programme", kind="programme", deadline=None, deadline_quote=None)
+    html = _body(await archive_routes.grants(session, kind="fellowship"))
+    assert list(_rows(html)) == ["Soon Fellowship", "A Programme"]
+    assert '<span class="rel-kind">programme</span>' in html  # the card keeps its own tag
+    html = _body(await archive_routes.grants(session, kind="grant"))
+    assert list(_rows(html)) == ["Later Grant", "Rolling Grant", "A Prize", "Silent Grant",
+                                 "Shut Grant"]
+    assert _said(html) == ""  # "All" is the way back: the line is for a search
+    for old in ("programme", "prize"):
+        assert len(_rows(_body(await archive_routes.grants(session, kind=old)))) == 7
+
+
+async def test_words_narrow_every_section_and_say_how_many(session):
+    await _listing(session)
+    html = _body(await archive_routes.grants(session, q="tubingen"))
+    assert list(_rows(html)) == ["Soon Fellowship"] and _said(html) == "1 of 4 open matches. Clear"
+    html = _body(await archive_routes.grants(session, q="grant", sort="amount"))
+    assert list(_rows(html)) == ["Later Grant", "Rolling Grant", "Silent Grant", "Shut Grant"]
+    assert _said(html) == "3 of 4 open match. Clear"
+    html = _body(await archive_routes.grants(session, q="zebra", kind="grant"))
+    assert _rows(html) == {} and _said(html) == "0 of 4 open match. Clear"
+    assert 'name="q" value="zebra"' in html  # the controls stay, to change the search
+    html = _body(await archive_routes.grants(session, q="zebra", kind="grant", sort="amount"))
+    assert '<a href="/grants?sort=amount#filters">Clear</a>' in html  # the order stays
+
+
+async def test_each_choice_is_a_link_that_keeps_the_others(session):
+    await _listing(session)
+    html = _body(await archive_routes.grants(session, q='a"b', kind="grant"))
+    controls = html[html.index('<div id="filters">'):html.index('<p class="search-summary">')]
+    hrefs = [h.replace("&amp;", "&") for h in _hrefs(controls)]
+    assert hrefs == ["/grants?q=a%22b#filters",                         # Type: All
+                     "/grants?q=a%22b&kind=fellowship#filters",
+                     "/grants?q=a%22b&kind=grant&sort=amount#filters"]
+    assert re.findall(r'<b aria-current="true">([^<]+)</b>', controls) == ["Grants", "Deadline"]
+    assert re.findall(r'opts-label">([^<]+)<', controls) == ["Type", "Sort by"]
+    # The box keeps the choices too, and the words come back escaped, once: a
+    # second "q" would send the old words over the new ones.
+    assert 'value="a&quot;b"' in controls and controls.count('name="q"') == 1
+    assert re.findall(r'type="hidden" name="(\w+)" value="(\w+)"', controls) == [("kind", "grant")]
+    assert controls.count("<a ") == controls.count('rel="nofollow"') == 3
+    assert "<script" not in controls
+    html = _body(await archive_routes.grants(session, sort="amount"))
+    assert re.findall(r'<b aria-current="true">([^<]+)</b>', html) == ["All", "Amount"]
+    assert re.findall(r'type="hidden"[^>]*>', html) == ['type="hidden" name="sort" value="amount">']
+    assert '<a href="/grants#filters" rel="nofollow">Deadline</a>' in html
+
+
+async def test_a_type_nothing_listed_counts_as_is_no_option(session):
+    await _announced(session, "Only", kind="programme")
+    html = _body(await archive_routes.grants(session))
+    assert re.findall(r'kind=(\w+)', html) == ["fellowship"]
+    html = _body(await archive_routes.grants(session, kind="grant"))   # until it is the one chosen
+    assert '<b aria-current="true">Grants</b>' in html and _rows(html) == {}
+    assert _said(html) == "0 of 1 open match. Clear"   # an old link is never a blank page
+
+
+async def test_a_type_only_closed_rows_count_as_is_still_offered(session):
+    await _announced(session, "Open", kind="fellowship")
+    await _announced(session, "Shut", kind="prize", deadline=TODAY - timedelta(days=9))
+    html = _body(await archive_routes.grants(session))
+    assert sorted(set(re.findall(r'kind=(\w+)', html))) == ["fellowship", "grant"]
+    html = _body(await archive_routes.grants(session, kind="grant"))
+    assert list(_rows(html)) == ["Shut"] and _said(html) == ""
+
+
+def test_an_address_grants_does_not_know_is_the_whole_page(client):
+    for query in ("kind=job", "sort=deadline&amount=1", "q=", "q=%20", "kind=grant&kind=x",
+                  "deadline=2-weeks&amount=50k", "sort=size"):
+        r = client.get(f"/grants?{query}")
+        assert r.status_code == 200 and "x-robots-tag" not in r.headers
+    assert client.get("/grants?kind=grant").headers["x-robots-tag"] == "noindex"
+    assert client.head("/grants?q=" + "x" * 5000).status_code == 200
 
 
 def test_grants_is_a_public_html_page_outside_the_json_schema(client):
@@ -317,11 +525,46 @@ def _hostile_issue() -> Issue:
     entry = {"opportunity_id": oid, "why": "new", "name": HOSTILE_NAME,
              "funder": "<i>Funder</i>", "kind": "fellowship", "note": HOSTILE_NOTE,
              "url": HOSTILE_URL, "deadline": "2027-01-27", "rolling": False,
-             "deadline_quote": HOSTILE_QUOTE}
+             "deadline_quote": HOSTILE_QUOTE, "size": "<b>$5</b>", "length": "<i>1\nweek</i>",
+             "place": HOSTILE_NAME, "fact_quotes": {"size": [HOSTILE_QUOTE, 3], "place": "x"}}
     closing = {**entry, "opportunity_id": str(uuid.uuid4()), "why": "closing",
                "url": 'https://ok.example/"><script>x</script>'}
     return Issue(run_date=date(2027, 1, 21), status=IssueStatus.SENT, subject="Digest: x",
                  funding=[entry, closing])
+
+
+def test_an_editions_line_gives_size_length_and_place_after_the_note():
+    e = {"opportunity_id": "1", "why": "new", "name": "F", "funder": "Org", "kind": "grant",
+         "note": "for anyone", "url": "https://o.example/f", "deadline": "2027-01-27",
+         "rolling": False, "deadline_quote": QUOTE, "size": "$20k", "length": "",
+         "place": "London", "fact_quotes": {"size": ["Each is $20,000."], "place": ["In London."]}}
+    (gated,) = funding_entries([e])
+    assert digest.funding_tail(gated) == ("for anyone. $20k · London.", "Closes 27 Jan 2027.")
+    (bare,) = funding_entries([{**e, "note": ""}])
+    assert digest.funding_tail(bare)[0] == "$20k · London."
+    # A malformed snapshot can neither forge a line nor crash the preview.
+    (odd,) = funding_entries([{**e, "size": "$20k\nUnsubscribe: x", "length": 3,
+                               "place": "Lon\tdon",
+                               "fact_quotes": {"size": ["ok", 3, None], "place": "x"}}])
+    assert digest.funding_facts(odd) == ["$20k Unsubscribe: x", "Lon don"]
+    assert odd["fact_quotes"] == {"size": ["ok"]}
+    (dc,) = funding_entries([{**e, "place": "Washington, D.C."}])
+    assert digest.funding_tail(dc)[0] == "for anyone. $20k · Washington, D.C."
+    # The reminder keeps its short form, and an edition from before the facts its line.
+    assert digest.funding_tail(gated, closing=True)[0] == ""
+    (old,) = funding_entries([{k: v for k, v in e.items()
+                               if k not in ("size", "length", "place", "fact_quotes")}])
+    assert digest.funding_tail(old)[0] == "for anyone." and old["fact_quotes"] == {}
+    issue = Issue(run_date=date(2027, 1, 21), status=IssueStatus.SENT, subject="Digest: x",
+                  funding=[e])
+    assert "$20k · London." in render_issue_html(issue, [], unsub_url="https://news.example/u")
+    assert "$20k · London." in " ".join(render_issue_text(issue, []).split())
+    assert "$20k · London." in templates.render_issue_body(issue, [])
+    check = review._render_funding_check_section(issue)
+    assert '   size: $20k (page says: "Each is $20,000.")' in check
+    assert '   place: London (page says: "In London.")' in check and "length:" not in check
+    (line,) = prompts.funding_editor_lines([e])
+    assert "size, length, place: " in line and "$20k · London" in line
 
 
 def test_the_email_and_the_edition_body_escape_funding_lines_and_gate_hrefs():

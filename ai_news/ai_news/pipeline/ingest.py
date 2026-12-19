@@ -22,6 +22,7 @@ from ai_news.sources import get_adapter, has_adapter
 from ai_news.sources.base import (
     RawItem, first_read_scope, strip_tracking_params, to_utc,
 )
+from ai_news.sources import x as x_source
 from ai_news.sources.x_stats import record_x_ingest_stats
 
 logger = logging.getLogger(__name__)
@@ -63,6 +64,16 @@ def _clean_engagement(raw: dict | None) -> dict | None:
                 and not isinstance(v, bool) and math.isfinite(v)):
             out[k[:50]] = int(v)
     return out or None
+
+
+def _with_media(engagement: dict | None, media: list[dict] | None) -> dict | None:
+    """``engagement`` plus an X post's attached media under ``x.X_MEDIA_KEY``,
+    through ``x.clean_media`` (the one door). Not a signal: the prompts'
+    signals whitelist never renders it; ``prompts.media_lines`` does, fenced."""
+    entries = x_source.clean_media(media) if media else []
+    if not entries:
+        return engagement
+    return {**(engagement or {}), x_source.X_MEDIA_KEY: entries}
 
 
 def _publication_key(source: Source) -> str:
@@ -215,7 +226,7 @@ async def ingest(session: AsyncSession) -> list[Item]:
                 summary=ri.summary,
                 published_at=ri.published_at,
                 categories={},
-                engagement=_clean_engagement(ri.engagement),
+                engagement=_with_media(_clean_engagement(ri.engagement), ri.media),
                 status=ItemStatus.NEW,
             )
             session.add(item)

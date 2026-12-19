@@ -41,6 +41,7 @@ from ai_news.pipeline.itemops import (
     strip_hn_traction,
 )
 from ai_news.enrich import is_lw_comment_url
+from ai_news.pipeline.media import CRITICAL_PATH_BUDGET_S, read_post_media
 from ai_news.sources.base import strip_tracking_params
 from ai_news.sources.x import parse_status_url
 
@@ -1125,12 +1126,43 @@ def card_quotable(item: Item, unquotable: frozenset[str] | set[str] = frozenset(
     return True
 
 
+def _shown_image_text(
+    item: Item, pick, seen_pictures, kept: dict[str, str] | None,
+) -> str:
+    """The words from the post's picture a card shows, or "" (see
+    ``_attach_quick_takes``: the one place a card gets them)."""
+    held = (kept or {}).get(quick_take_dedup_key(item.url or ""), "") or ""
+    text = getattr(pick, "image_text", None)
+    if text is None:
+        return held
+    text = _clamp_quote(_clean_lines(text))
+    # The words the card already shows, given back unchanged but for their
+    # spacing (a revise re-listing the card echoes its CURRENT QUICK TAKES
+    # line), were held to a look when they were added: the card keeps them.
+    if held and text.split() == held.split():
+        return held
+    if not text or str(item.id) in seen_pictures:
+        return text
+    logger.warning(
+        "Quick Take image text left off — this call's editor was not shown a "
+        "picture of the post (%s)", item.url)
+    note_anomaly(
+        "quick-takes",
+        "a card's text from the post's picture was left off: the editor that "
+        f"wrote it was not shown that picture in its call (item {item.id})",
+    )
+    return ""
+
+
 def _attach_quick_takes(
     issue: Issue,
     chosen: list,
     quick_by_id: dict[str, Item],
     used_urls: set[str],
     unquotable: frozenset[str] | set[str] = frozenset(),
+    *,
+    seen_pictures: frozenset[str] | set[str] = frozenset(),
+    kept_image_texts: dict[str, str] | None = None,
 ) -> None:
     """Snapshot the editor's Quick-Take picks onto ``issue.quick_takes`` (JSON list).
 
@@ -1151,6 +1183,18 @@ def _attach_quick_takes(
     pick that never passed through it — is dropped, never quoted. A missing
     card beats a fabricated quote, and the preview appendix marks the
     candidate unquotable so the reviewer knows why it vanished.
+
+    The picture's words: a pick's ``image_text`` (the words printed in the
+    post's picture, as the editor copied them) ships as the card's
+    ``image_text`` only when ``seen_pictures`` holds the pick's id: the call
+    that wrote it was shown one of that post's pictures itself
+    (``media._Views.seen_posts``), never only another model's reading of
+    it. Code can check that the editor saw the picture, not that it copied
+    the words right: that rests on the editor. Otherwise the card ships
+    without it, with an anomaly. On revise, a pick with no opinion
+    (``image_text`` None), or one that gives back the words its card
+    already shows, keeps them from ``kept_image_texts`` (keyed by
+    ``quick_take_dedup_key``), which the call that added them was held to.
     """
     from ai_news.digest import author_name_snapshot
 
@@ -1217,6 +1261,7 @@ def _attach_quick_takes(
                     f"a card's excerpt (or, on a revise, the cut it kept) "
                     f"{problem}, so the whole post shipped (item {item.id})",
                 )
+        image_text = _shown_image_text(item, pick, seen_pictures, kept_image_texts)
         takes.append({
             "title": item.title,
             "url": item.url,
@@ -1226,6 +1271,7 @@ def _attach_quick_takes(
             "author": item.author or None,
             "affiliation": item.author_affiliation or None,
             **author_name_snapshot(item),
+            **({"image_text": image_text} if image_text else {}),
         })
     if takes:
         issue.quick_takes = takes
@@ -1659,6 +1705,10 @@ async def assemble_issue(
     # must route on ONE consistent text — not pick a story off the unrepaired
     # HN headline while the take line shows the page's own words.
     unquotable = await ensure_verbatim_quotes(session, quick_items)
+    # The repair above may have found pictures on a post that reached us as a
+    # tip or a scout's row (``note_x_media``): look at those now, so the
+    # editor reads what they show (only unread attachments; never raises).
+    await read_post_media(provider, quick_items, budget_s=CRITICAL_PATH_BUDGET_S)
     # Where a recent edition already put each candidate's page in front of
     # readers — as a story, or a link inside one — for its `seen:` line.
     seen_index = await appearance_index(session)
@@ -1756,15 +1806,20 @@ async def assemble_issue(
     # a spawned researcher. Attached on the live provider's synchronous
     # (web-check) path; the stub and the batch path ignore it.
     from ai_news.archive_tools import archive_toolkit
+    from ai_news.pipeline.media import log_picture_views, picture_toolkit
 
+    # And a look at the pools' X pictures itself, read or not.
+    toolkit = archive_toolkit(session, include_feedback=True)
+    toolkit.pictures = picture_toolkit([*candidate_items, *quick_items])
     result = await provider.assemble(
         candidates, recent, target, trend_context,
         quick_take_candidates=quick_take_candidates,
         recent_quick_take_urls=recent_quick_urls,
         recent_quick_take_authors=recent_quick_authors,
         editorial_memo=editorial_memo, yesterday_context=yesterday_context,
-        toolkit=archive_toolkit(session, include_feedback=True),
+        toolkit=toolkit,
     )
+    log_picture_views(toolkit.pictures, "Assembly")
 
     from ai_news.pipeline.itemops import get_or_create_item
 
@@ -1969,8 +2024,10 @@ async def assemble_issue(
     if extra_pick_items:
         unquotable = unquotable | await ensure_verbatim_quotes(
             session, extra_pick_items)
-    _attach_quick_takes(issue, result.quick_takes, quick_by_id, used_quick,
-                        unquotable=unquotable)
+    _attach_quick_takes(
+        issue, result.quick_takes, quick_by_id, used_quick, unquotable=unquotable,
+        seen_pictures=(toolkit.pictures.views.seen_posts()
+                       if toolkit.pictures is not None else frozenset()))
     # "In Case You Missed It" — the editor's (rare) older-piece entries. The
     # whole-history covered map is only computed on a day there is something
     # to check; one appearance per piece across today's stories and cards.

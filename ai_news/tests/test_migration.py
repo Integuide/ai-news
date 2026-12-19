@@ -330,6 +330,35 @@ def test_migration_0041_queues_the_19_nov_correction_once_and_only_where_the_car
         assert queued(db_file) == []
 
 
+def test_migration_0044_adds_four_empty_columns_and_keeps_every_row(tmp_path):
+    """An opportunity listed before it keeps every value and has no facts:
+    ``fact_quotes`` NULL is what makes the next runs read it for them."""
+    import sqlite3
+
+    db_file = tmp_path / "prod.db"
+    assert _alembic(["upgrade", "0043_comment_notices"], db_file).returncode == 0
+    con = sqlite3.connect(db_file)
+    con.execute(
+        "INSERT INTO funding_opportunities (id, url, url_key, name, funder, kind, note, deadline, rolling, "
+        "first_seen_at, read_failures, created_at, updated_at) VALUES "
+        "('a', 'https://o.example/f', 'https://o.example/f', 'F', 'O', 'grant', 'for anyone', '2027-01-27', 0, "
+        "'2026-12-10', 0, '2026-12-10', '2026-12-10')")
+    con.commit()
+    before = con.execute("SELECT * FROM funding_opportunities").fetchall()
+    con.close()
+    up = _alembic(["upgrade", "head"], db_file)
+    assert up.returncode == 0, up.stderr
+    con = sqlite3.connect(db_file)
+    assert con.execute("SELECT name, note, size, length, place, fact_quotes "
+                       "FROM funding_opportunities").fetchall() == [
+        ("F", "for anyone", None, None, None, None)]
+    con.close()
+    assert _alembic(["downgrade", "0043_comment_notices"], db_file).returncode == 0
+    con = sqlite3.connect(db_file)
+    assert con.execute("SELECT * FROM funding_opportunities").fetchall() == before
+    con.close()
+
+
 def test_migration_0043_accounts_for_the_comments_already_posted(tmp_path):
     """0043 points every comment posted before it at one "backfill" notice, so
     the first deploy mails the maintainer nothing about comments he has

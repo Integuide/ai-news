@@ -89,6 +89,23 @@ SEED_SOURCES: list[dict] = [
     {"key": "anthropic_alignment", "name": "Anthropic Alignment Science", "type": SourceType.HTML,
      "url": "https://alignment.anthropic.com/", "category": CATEGORY_LABS, "org": "anthropic",
      "config": {"link_pattern": r"^/20\d\d/[\w-]+/?(?:index\.html)?$", "limit": 15}},
+    # The same site's Reports section (alignment.anthropic.com/reports/),
+    # opened when the blog was relaunched as the Alignment Blog in December
+    # 2026: disclosures of misaligned behaviour found in Anthropic's own
+    # models, the counterpart of OpenAI's misalignment reports. The blog's
+    # index links only the section, never a report, so the row above reads
+    # none of them, and the first one ("Active concealment of information",
+    # 15 December) ran on 12-17 only because the maintainer added it by
+    # reply. No feed (/feed.xml and /rss.xml 404 through `get_with_retry`);
+    # SSR with relative links ("active-concealment-of-information/") and an
+    # <h3> title in each card, which `parse_index` reads (1 report, probed
+    # 2026-12-18). The index is undated to the adapter (the date is a plain
+    # div), so a first poll brings in whatever it lists. Retro 2026-12-18.
+    {"key": "anthropic_alignment_reports", "name": "Anthropic Alignment Reports",
+     "type": SourceType.HTML,
+     "url": "https://alignment.anthropic.com/reports/", "category": CATEGORY_LABS,
+     "org": "anthropic",
+     "config": {"link_pattern": r"^/reports/[\w-]+/?(?:index\.html)?$", "limit": 10}},
     # The Safeguards team's own blog (safeguards.anthropic.com): a fifth
     # Anthropic surface, laid out like the Alignment Science blog
     # (/<year>/<slug>/) and listed by none of /news, /research or
@@ -141,11 +158,37 @@ SEED_SOURCES: list[dict] = [
     # `get_with_retry` 2026-10-09. Retro 2026-10-09.
     {"key": "openai_alignment", "name": "OpenAI Alignment Research Blog", "type": SourceType.RSS,
      "url": "https://alignment.openai.com/rss.xml", "category": CATEGORY_LABS, "org": "openai"},
+    # Since some time between 12 November and 8 December 2026 both pages
+    # redirect to openai.com/safety-alignment/. The blog's posts now arrive
+    # in the `openai` news feed (the 12-10 story did), and the old feed
+    # above has had no entry since 11-12. The reports do not: the news feed
+    # carries none, and the old row's pattern matched nothing on the new
+    # index (0 items from a 200 page, no log line), so the 9 December report
+    # never reached us and the 15 December one ran on 12-17 only because the
+    # maintainer added it by reply. The new index cannot be polled as `html`
+    # either (probed through `get_with_retry` + `parse_index`, 2026-12-18):
+    # its server-rendered list had 20 of the 28 reports and not the newest,
+    # which sat only in a script's data, and each card's <time> is the date
+    # of the incident, not of the report (a report posted on 9 December is
+    # dated 16 June), so the cursor would drop every new one. Hence a scout,
+    # under the same key and name, so the existing row is re-routed and
+    # /sources lists it as before. The scout's results pass the same date
+    # filter, so the query asks for the posting date or none (an undated
+    # result is kept). Not run live when it was written. Retro 2026-12-18.
     {"key": "openai_misalignment_reports", "name": "OpenAI Misalignment Reports",
-     "type": SourceType.HTML,
-     "url": "https://alignment.openai.com/misalignment-reports/", "category": CATEGORY_LABS,
-     "org": "openai",
-     "config": {"link_pattern": r"^/misalignment-reports/[\w-]+/?$", "limit": 15}},
+     "type": SourceType.WEB_SEARCH,
+     "url": "https://openai.com/safety-alignment/misalignment-reports/",
+     "category": CATEGORY_LABS, "org": "openai",
+     "config": {"query": (
+         "new misalignment reports published by OpenAI this week on "
+         "openai.com/safety-alignment/misalignment-reports/ (its disclosures "
+         "of misaligned behaviour by its own models in training, evaluation "
+         "or internal deployment): return each new report's own page on "
+         "openai.com, not coverage of it. Date a report by the day OpenAI "
+         "posted it, never by the date of the incident it describes (the "
+         "index shows the incident's date); leave the date out when the "
+         "posting date is not stated"
+     )}},
     {"key": "deepmind", "name": "Google DeepMind", "type": SourceType.RSS,
      "url": "https://deepmind.google/blog/rss.xml", "category": CATEGORY_LABS, "org": "google"},
     # DeepMind Institute — DeepMind's AGI-implications essay hub (Legg /
@@ -199,6 +242,20 @@ SEED_SOURCES: list[dict] = [
     {"key": "periodic", "name": "Periodic Labs", "type": SourceType.HTML,
      "url": "https://periodic.com/news", "category": CATEGORY_LABS,
      "config": {"link_pattern": r"^/news/[\w-]+$"}},
+    # Thinking Machines Lab: its own news page, where it announces its
+    # open-weights Inkling models and the Tinker fine-tuning service. No row
+    # or scout read it: the Inkling 2 Mini Base release (a base model opened
+    # for alignment and character research) ran as a story on 2026-12-13 only
+    # because the maintainer tipped the launch post. No feed (/feed, /rss.xml,
+    # /feed.xml, /atom.xml, /index.xml and /news/rss.xml all 404 through
+    # `get_with_retry`); the index is SSR, each card an anchor to
+    # /news/<slug>/ holding an <h2 class="post-title"> and a <time datetime>,
+    # so `parse_index` reads 20 dated posts, newest first (probed 2026-12-18:
+    # four in December, about two to four a month). Dated, so a first poll
+    # brings in only what is newer than the lookback. Retro 2026-12-18.
+    {"key": "thinkingmachines", "name": "Thinking Machines Lab", "type": SourceType.HTML,
+     "url": "https://thinkingmachines.ai/news/", "category": CATEGORY_LABS,
+     "config": {"link_pattern": r"^/news/[\w-]+/?$"}},
     {"key": "mistral", "name": "Mistral AI", "type": SourceType.RSS,
      "url": "https://mistral.ai/rss.xml", "category": CATEGORY_LABS},
     # Frontier-lab leaders' personal essays — strategy/safety/policy statements
@@ -317,7 +374,8 @@ SEED_SOURCES: list[dict] = [
     # entries, through get_with_retry and through curl) while curl from the
     # prod droplet still got 403, so the wall is now keyed on the droplet's
     # address. Probe from the box as `ainews` before making this an rss row.
-    # 2026-12-11: the same from a runner (200, 10 entries); the box not probed.
+    # 2026-12-11 and 2026-12-18: the same from a runner (200, 10 entries); the
+    # box not probed.
     {"key": "lawai", "name": "Institute for Law & AI", "type": SourceType.WEB_SEARCH,
      "url": "https://law-ai.org", "category": CATEGORY_ORGS,
      "config": {"query": "Institute for Law & AI (law-ai.org) new research, reports, "
@@ -591,7 +649,7 @@ SEED_SOURCES: list[dict] = [
     # /topics/artificial-intelligence page isn't date-ordered, so not that.
     # Re-probed from a runner 2026-12-04 and 2026-12-11: the homepage, the
     # topic page and /feeds/lawfare still 403 through get_with_retry, on both
-    # clients.
+    # clients. 2026-12-18: the topic page and /feeds/lawfare, the same.
     {"key": "lawfare", "name": "Lawfare", "type": SourceType.WEB_SEARCH,
      "url": "https://www.lawfaremedia.org/", "category": CATEGORY_SUBSTACKS,
      "config": {"query": "Lawfare (lawfaremedia.org) new articles, analysis, or "
@@ -957,7 +1015,10 @@ SOURCE_ORG_LABELS: dict[str, tuple[str, str]] = {
 # per scout the headroom is cents/day — but fleet-wide the worst-case CEILING
 # is real and accepted deliberately: ~20 scoped rows at 16 + china_labs 24 +
 # the general 20 ≈ 348 distinct searches/day ≈ $3.50/day if every scout fully
-# spent its cap (was ~$1.84 at 8/12/20). Budgets are caps, not spend, and if
+# spent its cap (was ~$1.84 at 8/12/20). Counted again on 2026-12-18 (five
+# scoped rows were retired on 2026-12-05 and `openai_misalignment_reports`
+# became one in that retro): 15 scoped rows at 16 + 24 + 20 = 284 searches,
+# ≈ $2.84/day. Budgets are caps, not spend, and if
 # the filtering code-exec that eats the budget isn't billed as a
 # web_search_request the extra headroom is largely free — check
 # /admin/api/costs' scout bucket a week after a raise to see what it actually
@@ -967,7 +1028,10 @@ SOURCE_ORG_LABELS: dict[str, tuple[str, str]] = {
 # a GPT-6 Luna call fails, or the whole scout without OPENROUTER_API_KEY. The
 # Luna scout gives every row SCOUT_OPENROUTER_MAX_TOOL_CALLS (30, searches +
 # page reads together; OpenRouter's native search has no code-exec overhead to
-# size around); a row's max_uses=0 still skips it on both paths.
+# size around); a row's max_uses=0 still skips it on both paths. So what one
+# more scoped row costs is a Luna scout a day: about $0.09 at its full budget
+# (docs/editorial.md, "GPT-6 Luna"), about $2.70 a month, and the figures
+# above only on a morning Luna fails.
 for _spec in SEED_SOURCES:
     if str(_spec["type"]) == str(SourceType.WEB_SEARCH) and _spec["key"] != "web_search":
         _spec["config"].setdefault("max_uses", 16)

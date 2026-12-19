@@ -309,20 +309,55 @@ ul.hits li.hit-more { border-left-color: transparent; padding-top: 0; font-famil
 
 /* --- Funding list (/grants) ------------------------------------------------ */
 
-/* The release timeline's markup with closing dates down the side: a month of
-   deadlines under one rule, then the rolling ones, then Closed, which is the
-   same list a shade quieter, each beside the full date it closed (its year
-   wraps under the day in the date column). The name, funder, note and the
-   page's sentence are a third party's text: an unbroken run wraps anywhere. */
-.grants .rel-when { color: var(--ink); }
-.grants .rel-dow { margin-right: 8px; }
-.grants p.grant-funder { margin: 3px 0 0; font-family: var(--mono); font-size: 12px; letter-spacing: .04em; color: var(--muted); overflow-wrap: anywhere; }
-.grants p.rel-note { overflow-wrap: anywhere; }
-.grants p.grant-quote { margin: 8px 0 0; font-size: 15px; line-height: 1.5; font-style: italic; color: var(--muted); overflow-wrap: anywhere; }
+/* One row per opportunity: the name with the kind tag top right, the funder,
+   then one labelled line per fact, always in the same order, its value on one
+   left edge down the whole page. On a wide screen the same list turns into four
+   fixed columns over "For". The deadline opens the page's own sentence (a
+   <details>, no script). The text is a third party's: an unbroken run wraps
+   anywhere. */
+.card.grants { padding: 18px; }
+#filters { scroll-margin-top: 14px; }
+.grants .archive-search { max-width: none; margin: 0 0 14px; }
+.grants .search-opts { margin: 0 0 18px; }
+.grants .search-opts p { font-family: var(--serif); font-size: 16px; letter-spacing: 0; line-height: 2; }
+.grants .opts-label { flex-basis: 72px; font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em; }
+.grants .search-opts .opts { gap: 0 13px; }
+.grants .search-opts a { border: 0; text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 4px; }
+.grants .search-opts a:hover { text-decoration-color: currentColor; }
+.grants .search-summary { margin: 0 0 14px; }
+.grants .rel-month-head { flex-wrap: nowrap; margin-top: 30px; }
+.grants :is(.search-opts, #filters) + .rel-month .rel-month-head { margin-top: 2px; }
+.grants .grant { padding: 17px 0 18px; border-bottom: 1px solid var(--rule); overflow-wrap: anywhere; }
+.grants .rel-month:last-child .grant:last-child { border-bottom: 0; padding-bottom: 4px; }
+.grants .rel-kind { float: right; margin: 2px 0 4px 14px; }
+.grants .rel-title { font-size: 20px; }
+.grants p.grant-funder { margin: 4px 0 0; font-size: 16px; line-height: 1.4; color: var(--muted); }
+.grants .grant-facts { margin: 11px 0 0; clear: right; }
+.grants .grant-facts > div { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: baseline; margin-top: 1px; }
+.grants dt { font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.grants dd { margin: 0; font-size: 17px; line-height: 1.45; color: var(--ink); }
+.grants :is(.grant-when, .grant-size, .grant-length) dd { font-weight: 600; }
+.grants .grant-when time { white-space: nowrap; }
+.grants .grant-when summary { display: inline-block; cursor: pointer; list-style: none; text-decoration: underline dotted var(--muted); text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.grants .grant-when summary::-webkit-details-marker { display: none; }
+.grants .grant-when summary:hover { color: var(--accent); }
+.grants p.grant-quote { margin: 2px 0 8px; font-size: 16px; font-weight: 400; line-height: 1.45; font-style: italic; color: var(--muted); }
 .grants .grants-closed { margin-top: 44px; }
-.grants .grants-closed .rel-when time { font-size: 12px; }
-.grants .grants-closed .rel-title, .grants .grants-closed .rel-when { opacity: .62; }
-.grants .grants-closed p.rel-note { color: var(--muted); }
+.grants .grants-closed :is(.rel-title, dd) { color: var(--muted); }
+.grants .grants-closed .rel-name { color: inherit; }
+@media (min-width: 720px) {
+  .card.grants { padding: 30px 36px; }
+  .grants .grant { padding: 20px 0; }
+  .grants .rel-title { font-size: 21px; }
+  .grants .grant-facts { display: grid; grid-template-columns: 9fr 11fr 8fr 9fr; gap: 12px 20px; }
+  .grants .grant-facts > div { display: block; margin: 0; grid-row: 1; }
+  .grants .grant-when { grid-column: 1; position: relative; }
+  .grants .grant-size { grid-column: 2; }
+  .grants .grant-length { grid-column: 3; }
+  .grants .grant-place { grid-column: 4; }
+  .grants .grant-facts > .grant-who { grid-column: 1 / -1; grid-row: 2; display: grid; }
+  .grants p.grant-quote { position: absolute; z-index: 1; width: 340px; margin: 6px 0 0; padding: 12px 14px; background: var(--raised); border: 1px solid var(--ink); }
+}
 
 /* --- Raw feed (/raw) ------------------------------------------------------- */
 

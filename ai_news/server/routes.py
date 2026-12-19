@@ -1094,8 +1094,8 @@ async def contact(
         kind, mask_email(email), verdict.agent_verified,
     )
 
-    # Best-effort notify the maintainer (dev fallback logs instead of sending).
-    if config.MAINTAINER_EMAIL:
+    # Best-effort: the message to CONTACT_EMAIL (dev fallback logs instead).
+    if config.CONTACT_EMAIL:
         try:
             from integuide.email import MailgunClient
 
@@ -1108,12 +1108,15 @@ async def contact(
                 channel = f"Channel: Verified AI agent{tripped}\n"
             client = MailgunClient()
             await client.send(
-                to=config.MAINTAINER_EMAIL,
+                to=config.CONTACT_EMAIL,
                 subject=f"[ai_news] {kind} message{agent_tag}",
                 text=f"From: {email or 'anonymous'}\n{channel}\n{text}",
-                # His own inbox, never the typed address: a header carries
-                # nothing a stranger wrote (the sender is in the body).
-                reply_to=config.MAINTAINER_EMAIL,
+                # The inbox it went to, never the typed address: a header
+                # carries nothing a stranger wrote (the sender is in the body;
+                # the form doesn't check that the address is theirs). Without
+                # a Reply-To, a reply would reach our From's inbound route,
+                # the review webhook (tests/test_maintainer_mail_reply_to.py).
+                reply_to=config.CONTACT_EMAIL,
             )
         except Exception as exc:  # never fail the request on notify error
             logger.warning("Maintainer notify failed: %s", exc)

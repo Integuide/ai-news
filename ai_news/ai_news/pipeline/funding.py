@@ -18,8 +18,10 @@ assembled next can list what this run read. In order:
 When this interpreter's html.parser fails its self-check
 (``parser_reads_like_a_browser``), only step 1 runs, and an anomaly says so.
 
-A "read" is one fetch of the page by our own guarded fetch plus ONE model
-call; ``FUNDING_MAX_READS`` model calls a run is the feature's whole spend
+A "read" is one fetch of the page by our own guarded fetch (a LessWrong post
+through the forum's API: ``fetch_page``) plus ONE model call, and a second,
+the repair turn, only when the grammar refused the first answer;
+``FUNDING_MAX_READS`` model calls a run is the feature's whole spend
 ceiling. A page whose text is under ``FUNDING_MIN_PAGE_CHARS`` gets no model
 call (unreadable, the attempt counted). A lead found but not read for want of
 budget or time is kept as ``pending`` and read first next run. Each page's
@@ -36,18 +38,21 @@ model's answer and finds the evidence for it in the WHOLE fetched page, and
 from __future__ import annotations
 
 import asyncio
+import html
+import json
 import logging
 import re
 import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from html.parser import HTMLParser
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
+import httpx
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ai_news import config, funding
+from ai_news import config, enrich, funding
 from ai_news.anomalies import note_anomaly
 from ai_news.llm.prompts import FUNDING_SAME_AS_MAX
 from ai_news.models import FundingLead, FundingOpportunity, Item
@@ -487,6 +492,111 @@ async def _carried_leads(session: AsyncSession, source: str) -> list[str]:
     return [r.url for r in rows]
 
 
+# --- A LessWrong post through the forum's API --------------------------------------
+#
+# www.lesswrong.com answers our fetch with a bot challenge (429,
+# ``x-vercel-mitigated: challenge``), so until 2026-12-19 no LessWrong post
+# could be a lead: three in the week to 18 Dec failed their three attempts.
+# The forum's GraphQL API (the Quick Takes adapter and the karma refresh read
+# it already) gives the same post's body as HTML, and that is read in place of
+# the page: the post's title and author, as the page heads it, then its body.
+# The maintainer's yes, 2026-12-19, bends one rule for this host alone: the
+# text a date is found in comes from the forum's API for the post the reader is
+# linked to, not from that page as our fetch received it. Everything else
+# holds: the model sees only this text, our code finds every date and fact in
+# it, and the link is the address we were given. Only lesswrong.com: the
+# Alignment Forum and other ForumMagnum sites still go through the fetch.
+
+_LW_API = "https://www.lesswrong.com/graphql"
+_LW_QUERIES = {
+    "post": ('{ post(input: {selector: {_id: "%s"}}) { result '
+             '{ title user { displayName } contents { html } } } }'),
+    "comment": ('{ comment(input: {selector: {_id: "%s"}}) { result '
+                '{ user { displayName } contents { html } } } }'),
+}
+# The API's whole answer: a post's HTML plus a little JSON. Over this the
+# fetch fails (a guarded page fetch would cut, but a JSON answer cut short
+# does not parse); under it, the HTML is cut to the page fetch's own cap.
+_LW_ANSWER_MAX_BYTES = 4 * itemops._PAGE_FETCH_MAX_BYTES
+_LW_USER_AGENT = "ai_news/0.1 (+https://news.integuide.com)"
+
+
+_LW_POST_PATH = re.compile(r"/posts/[A-Za-z0-9]+(?:/[^/]*)?/?")
+
+
+def lesswrong_ref(url: str) -> tuple[str, str] | None:
+    """``("post" | "comment", id)`` when ``url`` is a lesswrong.com post's
+    own address, or a comment permalink on one (a Quick Take), whose text is
+    read through the forum's API; None for every other address, the
+    Alignment Forum's included, and any other lesswrong.com page (a user's
+    page or the home page with a ``commentId`` on it: a reader following the
+    link would not find that comment's text there)."""
+    ref = enrich.lw_ref(url)
+    if ref is None or ref[1] != _LW_API:
+        return None
+    try:
+        path = urlsplit(url).path
+    except ValueError:
+        return None
+    if not _LW_POST_PATH.fullmatch(path):
+        return None
+    return ref[0], ref[2]
+
+
+async def fetch_lesswrong(url: str) -> tuple[str, str]:
+    """``(html, url)`` for a LessWrong post or comment permalink, from the
+    forum's GraphQL API: an ``<h1>`` of the post's title (a comment has
+    none), a line of its author's name, then the body as the forum gives it,
+    cut to the page fetch's byte cap. The URL is the one we were given: that
+    is the page the reader gets. RAISES on any failure (an HTTP error, an
+    answer over its cap, GraphQL errors, no such post, no body), which the
+    step counts as a failed fetch."""
+    ref = lesswrong_ref(url)
+    if ref is None:
+        raise ValueError("not a LessWrong post or comment address")
+    kind, item_id = ref
+    async with httpx.AsyncClient(
+        timeout=config.FUNDING_FETCH_TIMEOUT_S, follow_redirects=False,
+        headers={"User-Agent": _LW_USER_AGENT},
+    ) as client:
+        async with client.stream("POST", _LW_API,
+                                 json={"query": _LW_QUERIES[kind] % item_id}) as resp:
+            resp.raise_for_status()
+            body = bytearray()
+            async for chunk in resp.aiter_bytes():
+                body += chunk
+                if len(body) > _LW_ANSWER_MAX_BYTES:
+                    raise ValueError("the forum's API answer is over its cap")
+    payload = json.loads(bytes(body))
+    if not isinstance(payload, dict) or payload.get("errors"):
+        raise ValueError("the forum's API reported errors")
+    result = (((payload.get("data") or {}).get(kind) or {}).get("result"))
+    if not isinstance(result, dict):
+        raise ValueError(f"the forum's API has no such {kind}")
+    body_html = (result.get("contents") or {}).get("html")
+    if not isinstance(body_html, str) or not body_html.strip():
+        raise ValueError(f"the forum's API gave no text for the {kind}")
+    head = []
+    title = result.get("title")
+    if isinstance(title, str) and title.strip():
+        head.append(f"<h1>{html.escape(title.strip())}</h1>")
+    author = (result.get("user") or {}).get("displayName")
+    if isinstance(author, str) and author.strip():
+        head.append(f"<p>{html.escape(author.strip())}</p>")
+    page = "\n".join([*head, body_html])
+    cap = itemops._PAGE_FETCH_MAX_BYTES
+    return page.encode("utf-8")[:cap].decode("utf-8", errors="ignore"), url
+
+
+async def fetch_page(url: str) -> tuple[str, str]:
+    """``(html, final url)`` for one page: our guarded fetch
+    (``itemops._fetch_page``), or for a LessWrong post or Quick Take the
+    forum's API (``fetch_lesswrong``). RAISES on failure."""
+    if lesswrong_ref(url) is not None:
+        return await fetch_lesswrong(url)
+    return await itemops._fetch_page(url)
+
+
 # --- The step ----------------------------------------------------------------------
 
 
@@ -498,12 +608,80 @@ class StepResult:
     closed: int = 0
     pending: int = 0
     model_failures: int = 0
+    # Reads the grammar refused that were asked once more (each also a read).
+    repairs: int = 0
     faults: int = 0
+    facts_filled: int = 0
     out_of_time: bool = False
     outcomes: dict = field(default_factory=dict)
 
     def tally(self, outcome: str) -> None:
         self.outcomes[outcome] = self.outcomes.get(outcome, 0) + 1
+
+
+# --- What the journal says about a page that gave nothing ---------------------------
+#
+# The step's own lines are all /check-logs has to tell a wall from a dead link
+# and a model's slip from a grammar that is missing a field. For a week the
+# journal said "failed (HTTPStatusError)" for LessWrong's bot challenge (429)
+# and for whatever aisafety.ca answered the droplet, and "1 key(s) outside the
+# grammar" for a read refused two mornings running (2026-12-18).
+
+# Headers a host sets when it answers with a bot challenge instead of the page.
+_CHALLENGE_HEADERS = ("x-vercel-mitigated", "cf-mitigated")
+_KEY_SHOWN_CHARS = 40
+_KEYS_SHOWN = 8
+_NOT_KEY_CHAR = re.compile(r"[^A-Za-z0-9_-]")
+
+
+def fetch_failure(exc: BaseException) -> str:
+    """Why a fetch failed, in our own words: the exception's class, the
+    status when the server answered with one, and whether that answer was a
+    bot challenge. Nothing of the server's own text."""
+    what = type(exc).__name__
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    if not isinstance(status, int):
+        return what
+    headers = getattr(response, "headers", None) or {}
+    # ``exc`` is whatever the fetch raised, not only httpx's error, and this
+    # runs inside the ``except`` that turns it into a counted failed fetch:
+    # a ``response`` of some other shape must not raise from here.
+    try:
+        challenged = any(str(headers.get(h) or "").strip().lower() == "challenge"
+                         for h in _CHALLENGE_HEADERS)
+    except Exception:
+        challenged = False
+    return f"{what} {status}" + (", a bot challenge" if challenged else "")
+
+
+def keys_outside_grammar(answer) -> list[str]:
+    """The names of the keys an answer carries beyond ``funding.ANSWER_KEYS``,
+    for the journal and the repair turn's question to the model that wrote
+    them (``repair_problem``), nowhere else. A key name is the model's text, written after it read
+    a third party's page, so each is cut to its letters, digits, ``_`` and ``-``
+    (nothing address- or link-shaped survives), shortened, and at most
+    ``_KEYS_SHOWN`` are given. ``Read.problems`` keeps the count alone: it is
+    ours to print anywhere."""
+    if not isinstance(answer, dict):
+        return []
+    extra = sorted(str(k) for k in answer if k not in funding.ANSWER_KEYS)
+    shown = [repr(_NOT_KEY_CHAR.sub("?", k)[:_KEY_SHOWN_CHARS]) for k in extra[:_KEYS_SHOWN]]
+    if len(extra) > _KEYS_SHOWN:
+        shown.append(f"and {len(extra) - _KEYS_SHOWN} more")
+    return shown
+
+
+def repair_problem(read: "funding.Read", answer) -> str:
+    """Why the grammar refused ``answer``, in our code's words, for the read's
+    one repair turn: the refusal's own reason, and for keys outside the
+    grammar their names (``keys_outside_grammar``: the model's own text, cut
+    to plain characters)."""
+    why = read.problems[-1] if read.problems else "the answer is outside the format"
+    outside = keys_outside_grammar(answer)
+    if outside:
+        why += f" (the key(s) outside the grammar: {', '.join(outside)})"
+    return why
 
 
 class _OutOfTime(Exception):
@@ -521,6 +699,7 @@ class _Run:
         self.today = funding.today_anywhere(now)
         self.result = StepResult()
         self.started = time.monotonic()
+        self.answers: list = []
 
     # budgets
     def left(self) -> float:
@@ -558,18 +737,20 @@ class _Run:
             raise
 
     async def fetch(self, url: str) -> tuple[str, str] | None:
-        """``(raw html, final url)`` through the guarded fetch, the final URL
-        shed of tracking params; None when the page could not be read: the
-        fetch failed, or it ended on an address we cannot store (not http(s),
-        or longer than ``funding.URL_MAX``). Raises ``_OutOfTime``."""
+        """``(raw html, final url)`` through the guarded fetch (a LessWrong
+        post through the forum's API: ``fetch_page``), the final URL shed of
+        tracking params; None when the page could not be read: the fetch
+        failed, or it ended on an address we cannot store (not http(s), or
+        longer than ``funding.URL_MAX``). Raises ``_OutOfTime``."""
         self.result.fetches += 1
         try:
             raw, final = await self._within(config.FUNDING_FETCH_TIMEOUT_S,
-                                            lambda: itemops._fetch_page(url))
+                                            lambda: fetch_page(url))
         except _OutOfTime:
             raise
         except Exception as exc:
-            logger.info("funding: fetch of %s failed (%s)", url, type(exc).__name__)
+            via = " through LessWrong's API" if lesswrong_ref(url) is not None else ""
+            logger.info("funding: fetch of %s%s failed (%s)", url, via, fetch_failure(exc))
             return None
         try:
             final = strip_tracking_params(str(final or "").strip())
@@ -580,40 +761,80 @@ class _Run:
             return None
         return str(raw or ""), final
 
-    async def model_read(self, raw: str, final: str):
-        """One model call on a fetched page → ``(kind, Read | None, page)``.
+    async def model_read(self, raw: str, final: str, given=None):
+        """The model's read of a fetched page → ``(kind, Read | None, page)``.
         ``kind`` is ``"read"``; ``"short"`` when the page's text is under
         ``FUNDING_MIN_PAGE_CHARS`` (no model call: an unreadable page); or
         ``"failed"`` when the call failed (counted; no row changes). Raises
-        ``_OutOfTime`` when the budget cut it short."""
+        ``_OutOfTime`` when the budget cut it short.
+
+        One model call, and a second only when the grammar refused the
+        first's answer and the read cap and the time allow it: the repair
+        turn (docs/funding.md), which names the refusal and asks once more.
+        Its answer passes the same checks and is what the page records
+        (refused again, with the repair's own reason); a failed call, or the
+        step's time running out inside it, and the first refusal stands. ``given`` is the rows offered for
+        ``same_as`` (None: the open and dismissed rows, from the session).
+        Each answer the model gave is kept in ``self.answers`` (the probe
+        prints them)."""
         page, links = read_page(raw, final)
         text = page.text
         if len(text) < config.FUNDING_MIN_PAGE_CHARS:
             logger.info("funding: %s gave %d characters of text: unreadable", final, len(text))
             return "short", None, page
-        known = await funding.same_as_rows(self.session, self.today, FUNDING_SAME_AS_MAX)
-        given = [(str(r.id), r.name, r.funder, funding.state(r, self.today)) for r in known]
-        self.result.reads += 1
-        try:
-            answer = await self._within(
-                config.FUNDING_READ_TIMEOUT_S,
-                lambda: self.provider.read_funding_page(
-                    final, excerpt(text), links, given, self.today))
-        except _OutOfTime:
-            raise
-        except Exception as exc:
-            logger.warning("funding: the read of %s failed at the model call (%s)",
-                           final, type(exc).__name__)
-            answer = None
-        if answer is None:
-            self.result.model_failures += 1
+        if given is None:
+            known = await funding.same_as_rows(self.session, self.today, FUNDING_SAME_AS_MAX)
+            given = [(str(r.id), r.name, r.funder, funding.state(r, self.today))
+                     for r in known]
+        shown, link_urls = excerpt(text), [u for u, _ in links]
+        self.answers = []
+
+        async def ask(repair=None):
+            self.result.reads += 1
+            try:
+                answer = await self._within(
+                    config.FUNDING_READ_TIMEOUT_S,
+                    lambda: self.provider.read_funding_page(
+                        final, shown, links, given, self.today, repair=repair))
+            except _OutOfTime:
+                raise
+            except Exception as exc:
+                logger.warning("funding: the %s of %s failed at the model call (%s)",
+                               "repair turn" if repair else "read", final,
+                               type(exc).__name__)
+                answer = None
+            if answer is None:
+                self.result.model_failures += 1
+                return None, None
+            self.answers.append(answer)
+            read = funding.validate_read(answer, page, link_urls, self.today,
+                                         given_ids=[g[0] for g in given])
+            if read.problems:
+                logger.info("funding: read of %s: %s (%s)", final, read.verdict,
+                            "; ".join(read.problems))
+            outside = keys_outside_grammar(answer)
+            if outside:
+                logger.info("funding: read of %s: the key(s) outside the grammar were %s",
+                            final, ", ".join(outside))
+            return answer, read
+
+        answer, read = await ask()
+        if read is None:
             return "failed", None, page
-        read = funding.validate_read(
-            answer, page, [u for u, _ in links], self.today,
-            given_ids=[g[0] for g in given])
-        if read.problems:
-            logger.info("funding: read of %s: %s (%s)", final, read.verdict,
-                        "; ".join(read.problems))
+        if read.verdict == "refused" and self.can_read():
+            self.result.repairs += 1
+            logger.info("funding: read of %s: refused, so asked once more (the repair turn)",
+                        final)
+            try:
+                _, again = await ask(repair=(answer, repair_problem(read, answer)))
+            except _OutOfTime:
+                # The step's time ran out inside the repair turn: the first
+                # refusal stands, and the step stops at its next can_read().
+                again = None
+            if again is not None:
+                logger.info("funding: read of %s: the repair turn's answer read as %s",
+                            final, again.verdict)
+                read = again
         return "read", read, page
 
 
@@ -686,6 +907,7 @@ async def _recheck_row(run: _Run, row_id, kind: str, notes: list[str]) -> None:
                                     page=page, now=run.now, row=row,
                                     last_look=last_look, notes=notes)
     run.result.tally(f"last_look_{rec.outcome}" if last_look else rec.outcome)
+    run.result.facts_filled += int(rec.facts_filled)
 
 
 async def _stamp_row(run: _Run, row_id) -> None:
@@ -869,11 +1091,20 @@ async def run_funding_step(
             f"{run.result.model_failures} funding page read(s) failed at the model call; "
             "those pages are tried again on a later run",
         )
+    if run.result.facts_filled:
+        note_anomaly(
+            "funding",
+            f"the size, length and place of {run.result.facts_filled} opportunit"
+            f"{'y' if run.result.facts_filled == 1 else 'ies'} already listed were read from "
+            "their pages for the first time; /grants shows them from now on, and may show a "
+            "new note beside them",
+        )
     await session.flush()
     logger.info(
-        "funding step: %d read(s), %d fetch(es), %d new row(s), %d closed stale, "
-        "%d lead(s) left pending, %d fault(s), %s, outcomes %s",
-        run.result.reads, run.result.fetches, run.result.created, run.result.closed,
+        "funding step: %d read(s) (%d of them repair turns), %d fetch(es), %d new row(s), "
+        "%d closed stale, %d lead(s) left pending, %d fault(s), %s, outcomes %s",
+        run.result.reads, run.result.repairs, run.result.fetches, run.result.created,
+        run.result.closed,
         run.result.pending, run.result.faults,
         "out of time" if run.result.out_of_time else "within its time",
         run.result.outcomes,

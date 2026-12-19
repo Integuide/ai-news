@@ -50,7 +50,8 @@ def _answer(name, deadline="2027-01-27", **over) -> dict:
     """The model's answer: it nominates ``deadline``; our code finds the sentence."""
     base = {"page": "own_page", "official_urls": [], "same_as": None, "name": name,
             "funder": "Example Foundation", "kind": "fellowship", "note": "for researchers",
-            "status": "open", "deadline": deadline, "rolling": False, "open_quote": None}
+            "status": "open", "deadline": deadline, "rolling": False, "open_quote": None,
+            "size_quote": None, "length_quote": None, "place": None, "remote": False}
     base.update(over)
     return base
 
@@ -73,20 +74,30 @@ class _Web:
 
 
 class _Reader(StubProvider):
-    """``answers[final url]`` is the model's object (or an Exception)."""
+    """``answers[final url]`` is the model's object (or an Exception).
+    ``repaired[final url]`` answers the repair turn; with none there, the
+    repair turn gives the first answer again. ``reads`` lists first calls,
+    ``repairs`` the repair turns, each ``(url, problem)``."""
 
     def __init__(self):
         self.answers: dict = {}
+        self.repaired: dict = {}
         self.reads: list[str] = []
+        self.repairs: list[tuple[str, str]] = []
         self.seen: dict = {}
         self.leads: list[dict] = []
         self.scouted = 0
 
-    async def read_funding_page(self, url, page_text, links, open_rows, today):
-        self.reads.append(url)
-        self.seen[url] = {"text": page_text, "links": links, "open_rows": open_rows,
-                          "today": today}
-        a = self.answers.get(url)
+    async def read_funding_page(self, url, page_text, links, open_rows, today, *,
+                                repair=None):
+        if repair is not None:
+            self.repairs.append((url, repair[1]))
+            a = self.repaired.get(url, self.answers.get(url))
+        else:
+            self.reads.append(url)
+            self.seen[url] = {"text": page_text, "links": links, "open_rows": open_rows,
+                              "today": today}
+            a = self.answers.get(url)
         if isinstance(a, Exception):
             raise a
         return a
@@ -420,9 +431,10 @@ async def test_rechecks_come_before_ingest_before_scout(session, web, knobs, mon
     await _item(session, "https://ingest.example/f", "A fellowship opens")
     reader = _Reader()
     reader.leads = [{"title": "S", "url": "https://scout.example/f"}]
-    for u in ("https://due.example/f", "https://ingest.example/f", "https://scout.example/f"):
-        web.pages[u] = _page(u)
-        reader.answers[u] = _answer(u)
+    for u, name in (("https://due.example/f", "Due"), ("https://ingest.example/f", "Ingest"),
+                    ("https://scout.example/f", "Scout")):
+        web.pages[u] = _page(name)
+        reader.answers[u] = _answer(name)
     await _run(session, reader, scheduled=True)
     assert reader.reads == ["https://due.example/f", "https://ingest.example/f"]
     assert reader.scouted == 0            # no budget left: the scout is not called
@@ -454,6 +466,111 @@ async def test_an_unreadable_lead_is_tried_three_times(session, web, knobs):
     lead = await _lead(session, url)
     assert (lead.outcome, lead.attempts) == ("unreadable", 3)
     assert reader.reads == []             # a failed fetch costs no model call
+
+
+def _http_error(status: int, headers: dict | None = None):
+    import httpx
+    request = httpx.Request("GET", "https://walled.example/post")
+    return httpx.HTTPStatusError(
+        "the server's own words never reach the journal", request=request,
+        response=httpx.Response(status, headers=headers or {}, request=request))
+
+
+def test_a_failed_fetch_names_its_status_and_a_bot_challenge():
+    """The week of 2026-12-11 the journal said "failed (HTTPStatusError)" for
+    LessWrong's bot challenge and for a funder's page alike."""
+    assert step.fetch_failure(_http_error(404)) == "HTTPStatusError 404"
+    assert step.fetch_failure(_http_error(429, {"x-vercel-mitigated": "challenge"})) == (
+        "HTTPStatusError 429, a bot challenge")
+    assert step.fetch_failure(_http_error(403, {"cf-mitigated": "Challenge"})) == (
+        "HTTPStatusError 403, a bot challenge")
+    # A header that says anything else is not echoed, and no status is no claim.
+    assert step.fetch_failure(_http_error(403, {"cf-mitigated": "<b>hello</b>"})) == (
+        "HTTPStatusError 403")
+    assert step.fetch_failure(TimeoutError()) == "TimeoutError"
+    assert step.fetch_failure(RuntimeError("404")) == "RuntimeError"
+
+
+def test_a_failed_fetch_of_any_shape_never_raises_from_its_own_log_line():
+    """``fetch_failure`` runs inside the ``except`` that makes a failed fetch a
+    counted outcome, on whatever the fetch raised: an error whose ``response``
+    is not httpx's must still come back as a line, not as a second error."""
+    class Odd(Exception):
+        def __init__(self, response):
+            self.response = response
+
+    class Response:
+        def __init__(self, status_code, headers):
+            self.status_code, self.headers = status_code, headers
+
+    assert step.fetch_failure(Odd(None)) == "Odd"
+    assert step.fetch_failure(Odd(Response("503", {}))) == "Odd"      # no int, no claim
+    assert step.fetch_failure(Odd(Response(503, None))) == "Odd 503"
+    assert step.fetch_failure(Odd(Response(503, ["cf-mitigated"]))) == "Odd 503"
+    assert step.fetch_failure(Odd(Response(503, {"cf-mitigated": b"challenge"}))) == "Odd 503"
+    assert step.fetch_failure(Odd(Response(429, {"cf-mitigated": " challenge "}))) == (
+        "Odd 429, a bot challenge")
+
+
+async def test_the_journal_says_why_a_lead_could_not_be_fetched(session, web, knobs, caplog):
+    url = "https://walled.example/fellowship"
+    web.pages[url] = _http_error(429, {"x-vercel-mitigated": "challenge"})
+    await _item(session, url, "A fellowship opens")
+    with caplog.at_level("INFO", logger="ai_news.pipeline.funding"):
+        await _run(session, _Reader())
+    assert f"funding: fetch of {url} failed (HTTPStatusError 429, a bot challenge)" in caplog.text
+    assert "the server's own words" not in caplog.text
+    assert (await _lead(session, url)).outcome == "unreadable"
+
+
+def test_keys_outside_the_grammar_are_named_cut_to_plain_characters():
+    ok = _answer("Fellowship")
+    assert step.keys_outside_grammar(ok) == []
+    assert step.keys_outside_grammar(None) == [] and step.keys_outside_grammar([ok]) == []
+    assert step.keys_outside_grammar({**ok, "eligibility": "x", "amount": 1}) == [
+        "'amount'", "'eligibility'"]
+    # A key is the model's text after it read someone else's page: nothing
+    # address- or link-shaped survives, and a long or numerous one is cut.
+    hostile = {**ok, "see https://evil.example/a?b=c or mail a.person@evil.example": 1,
+               "k" * 300: 2, 7: 3}
+    shown = step.keys_outside_grammar(hostile)
+    assert shown == ["'7'", "'" + "k" * 40 + "'", "'see?https???evil?example?a?b?c?or?mail?a'"]
+    assert not re.search(r"[@/:.]", "".join(shown))
+    many = step.keys_outside_grammar({**ok, **{f"extra_{n:02d}": n for n in range(11)}})
+    assert len(many) == 9 and many[-1] == "and 3 more"
+
+
+async def test_a_read_refused_for_its_keys_says_which_in_the_journal(
+        session, web, knobs, caplog):
+    """Two mornings running (2026-12-16 and 17) one page's read was refused
+    with "1 key(s) outside the grammar", and nothing said which key."""
+    url = "https://o.example/extra-key"
+    web.pages[url] = _page("Lead")
+    await _item(session, url, "A fellowship opens")
+    reader = _Reader()
+    reader.answers[url] = {**_answer("Lead"), "eligibility": "postdocs"}
+    with caplog.at_level("INFO", logger="ai_news.pipeline.funding"):
+        await _run(session, reader)
+    assert f"funding: read of {url}: refused (the answer's keys are wrong: " \
+           "1 key(s) outside the grammar)" in caplog.text
+    assert f"funding: read of {url}: the key(s) outside the grammar were 'eligibility'" \
+        in caplog.text
+    assert "postdocs" not in caplog.text          # a key's name, never its value
+    assert await _rows(session) == [] and (await _lead(session, url)).outcome == "unreadable"
+
+
+async def test_a_refused_length_says_how_long_the_text_was(session, web, knobs, caplog):
+    """"funder is over 80 characters" three mornings running (2026-12-12 to
+    14) could not say whether the limit was missed by one character or 200."""
+    url = "https://o.example/long-funder"
+    web.pages[url] = _page("Lead")
+    await _item(session, url, "A fellowship opens")
+    reader = _Reader()
+    reader.answers[url] = _answer("Lead", funder="F" * 97)
+    with caplog.at_level("INFO", logger="ai_news.pipeline.funding"):
+        await _run(session, reader)
+    assert "refused (funder is 97 characters, over the limit of 80)" in caplog.text
+    assert "the key(s) outside the grammar" not in caplog.text
 
 
 async def test_a_closed_lead_is_read_again_after_the_retry_days(session, web, knobs):
@@ -577,7 +694,7 @@ async def test_an_undated_row_is_reread_when_its_recheck_comes_round(session, we
     row = FundingOpportunity(url="https://org.example/f", url_key="https://org.example/f",
                              name="Org", funder="F", kind="grant", note="",
                              first_seen_at=NOW - timedelta(days=30),
-                             last_read_at=NOW - timedelta(days=6))
+                             last_read_at=NOW - timedelta(days=6), fact_quotes={})
     session.add(row)
     web.pages[row.url] = _page("Org", "Dates to be announced.")
     reader = _Reader()
@@ -604,7 +721,7 @@ async def test_an_undated_row_left_unconfirmed_closes_stale(session, web, knobs)
 def _row(**kw):
     base = dict(url="https://org.example/f", url_key="https://org.example/f", name="Org",
                 funder="F", kind="grant", note="", first_seen_at=NOW - timedelta(days=20),
-                last_read_at=NOW - timedelta(days=20))
+                last_read_at=NOW - timedelta(days=20), fact_quotes={})
     base.update(kw)
     return FundingOpportunity(**base)
 
@@ -1094,10 +1211,12 @@ class _SlowReader(_Reader):
         super().__init__()
         self.delay = delay
 
-    async def read_funding_page(self, url, page_text, links, open_rows, today):
+    async def read_funding_page(self, url, page_text, links, open_rows, today, *,
+                                repair=None):
         import asyncio
         await asyncio.sleep(self.delay)
-        return await super().read_funding_page(url, page_text, links, open_rows, today)
+        return await super().read_funding_page(url, page_text, links, open_rows, today,
+                                               repair=repair)
 
 
 async def test_a_call_cut_by_the_budget_is_not_a_failure(session, web, knobs, monkeypatch):
@@ -1299,6 +1418,15 @@ def test_the_read_prompt_states_the_rules_the_grammar_checks():
         assert prompts.EDITORIAL_LENS not in p
         assert p.count("funding round") == 1 and "(a funding round or investment)" in p
         assert not re.search(r"government|\bAISI\b", p, re.IGNORECASE)
+        # Paid opportunities only (retro 2026-12-18: the maintainer removed
+        # two unpaid lines in three days, "I think we should limit Funding &
+        # Fellowships to paid ones!"). No editor call builds a line, so the
+        # read's and the scout's shared scope is where the rule lives.
+        flat = " ".join(p.split())
+        assert ("It is in scope when it pays the people it takes (a grant, a "
+                "stipend, a salary or a prize) for work or training on") in flat
+        assert "Not an opportunity: an unpaid programme or fellowship" in flat
+        assert "funds or trains work" not in flat
 
 
 async def test_the_funding_scout_runs_on_luna_and_keeps_only_clean_links(luna, monkeypatch):
@@ -1393,3 +1521,372 @@ async def test_the_probe_stops_without_a_key(monkeypatch, capsys):
     monkeypatch.setattr("sys.argv", ["funding_probe.py", "scout"])
     assert await probe.main() == 2
     assert "ANTHROPIC_API_KEY is not set" in capsys.readouterr().out
+
+
+# --- More pages read: the maintainer's three yeses of 2026-12-19 ---------------------------
+#
+# Each bends one rule he set, as narrowly as the week's lost case needs, and is
+# tested here on that case (docs/funding.md: "A LessWrong post", "The repair
+# turn", "Leads").
+
+_LW_POST = ("https://www.lesswrong.com/posts/hHbLEyFr9d9wnF2rL/"
+            "theory-of-change-y-combinator-for-ai-safety")
+_LW_TAKE = ("https://www.lesswrong.com/posts/RnKmRusmFpw7MhPYw/cole-wyeth-s-shortform"
+            "?commentId=fJ3RcvbEtAtf6kC8p")
+
+
+class _Forum:
+    """The forum's GraphQL API: ``bodies[id] = (title or None, author, html)``,
+    or an ``httpx.Response`` to answer with. Records each query."""
+
+    def __init__(self):
+        self.bodies: dict = {}
+        self.queries: list[str] = []
+
+    def __call__(self, request):
+        import httpx
+        assert request.method == "POST" and str(request.url) == step._LW_API
+        query = json.loads(request.content)["query"]
+        self.queries.append(query)
+        kind = "comment" if query.lstrip("{ ").startswith("comment") else "post"
+        item_id = re.search(r'_id: "([A-Za-z0-9]+)"', query).group(1)
+        got = self.bodies.get(item_id)
+        if isinstance(got, httpx.Response):
+            return got
+        if got is None:
+            return httpx.Response(200, json={"data": {kind: {"result": None}}})
+        title, author, body = got
+        result = {"user": {"displayName": author}, "contents": {"html": body}}
+        if title is not None:
+            result["title"] = title
+        return httpx.Response(200, json={"data": {kind: {"result": result}}})
+
+
+@pytest.fixture
+def forum(monkeypatch):
+    import functools
+
+    import httpx
+    f = _Forum()
+    monkeypatch.setattr(step.httpx, "AsyncClient", functools.partial(
+        httpx.AsyncClient, transport=httpx.MockTransport(f)))
+    return f
+
+
+def test_only_a_lesswrong_post_or_quick_take_goes_through_the_api():
+    assert step.lesswrong_ref(_LW_POST) == ("post", "hHbLEyFr9d9wnF2rL")
+    assert step.lesswrong_ref("https://lesswrong.com/posts/hHbLEyFr9d9wnF2rL") == (
+        "post", "hHbLEyFr9d9wnF2rL")
+    assert step.lesswrong_ref(_LW_TAKE) == ("comment", "fJ3RcvbEtAtf6kC8p")
+    for other in ("https://www.alignmentforum.org/posts/P6hHY3hfTCnFf2w6b/x",
+                  "https://forum.effectivealtruism.org/posts/abc/x",
+                  "https://www.lesswrong.com/tag/ai", "https://www.lesswrong.com/",
+                  "https://lesswrong.com.evil.example/posts/abc/x", "not a url",
+                  # A comment id on a page that doesn't show it, or a post
+                  # path under another page: a reader following the link
+                  # would not find the text we read.
+                  "https://www.lesswrong.com/?commentId=fJ3RcvbEtAtf6kC8p",
+                  "https://www.lesswrong.com/users/x?commentId=fJ3RcvbEtAtf6kC8p",
+                  "https://www.lesswrong.com/users/x/posts/hHbLEyFr9d9wnF2rL",
+                  "https://www.lesswrong.com/posts/hHbLEyFr9d9wnF2rL/x/comments"):
+        assert step.lesswrong_ref(other) is None, other
+
+
+async def test_a_lesswrong_post_is_read_through_the_forums_api(session, web, knobs, forum,
+                                                                caplog):
+    """13 to 15 Dec 2026: three LessWrong leads failed their three attempts on
+    the page's bot challenge (429, x-vercel-mitigated). The API gives the same
+    post; the row links the address we were given."""
+    web.pages[_LW_POST] = _http_error(429, {"x-vercel-mitigated": "challenge"})
+    forum.bodies["hHbLEyFr9d9wnF2rL"] = (
+        "Theory of Change: Y Combinator for AI Safety", "Patrick0d",
+        "<p>We fund early AI safety organisations with a stipend for founders.</p>"
+        + _ABOUT + "<p>Applications close 27 January 2027.</p>"
+        '<p><a href="https://example.org/apply">Apply</a></p>')
+    await _item(session, _LW_POST, "Theory of Change: Y Combinator for AI Safety",
+                "Applications are open for our new fellowship")
+    reader = _Reader()
+    reader.answers[_LW_POST] = _answer("Founders Programme", funder="Patrick0d")
+    res = await _run(session, reader)
+    assert web.fetched == []                          # never the walled page
+    assert reader.reads == [_LW_POST] and res.created == 1
+    seen = reader.seen[_LW_POST]
+    assert seen["text"].startswith("Theory of Change: Y Combinator for AI Safety\nPatrick0d\n")
+    assert seen["links"] == [("https://example.org/apply", "Apply")]
+    (row,) = await _rows(session)
+    assert row.url == _LW_POST and row.deadline == date(2027, 1, 27)
+    assert row.deadline_quote == "Applications close 27 January 2027."
+    # Its rechecks read it the same way.
+    await _run(session, reader, now=NOW + timedelta(days=8))
+    assert reader.reads == [_LW_POST, _LW_POST] and web.fetched == []
+    assert len(forum.queries) == 2
+
+
+async def test_a_quick_take_is_read_as_its_own_comment(session, web, knobs, forum):
+    """17 Dec 2026: the third LessWrong lead was a Quick Take's permalink."""
+    forum.bodies["fJ3RcvbEtAtf6kC8p"] = (None, "Cole Wyeth", "<p>A take.</p>" + _ABOUT * 2)
+    await _item(session, _LW_TAKE, "Applications open for a residency")
+    reader = _Reader()
+    reader.answers[_LW_TAKE] = _answer(None, deadline=None, page="not_opportunity",
+                                       funder=None, kind=None, note=None, status=None)
+    await _run(session, reader)
+    assert forum.queries[0].startswith('{ comment(input: {selector: {_id: "fJ3RcvbEtAtf6kC8p"}')
+    assert reader.seen[_LW_TAKE]["text"].startswith("Cole Wyeth\nA take.")
+    assert (await _lead(session, _LW_TAKE)).outcome == "not_opportunity"
+
+
+@pytest.mark.parametrize("answer, why", [
+    ("429", "HTTPStatusError 429"),
+    ({"errors": [{"message": "x"}], "data": None}, "ValueError"),
+    ("missing", "ValueError"),
+    ({"data": {"post": {"result": {"title": "T", "contents": {"html": "  "}}}}},
+     "ValueError"),
+    ("huge", "ValueError"),
+])
+async def test_a_forum_api_failure_is_a_failed_fetch_that_says_so(
+        session, web, knobs, forum, caplog, answer, why):
+    import httpx
+    if answer == "429":
+        forum.bodies["hHbLEyFr9d9wnF2rL"] = httpx.Response(
+            429, headers={"x-vercel-mitigated": "challenge"})
+        why = "HTTPStatusError 429, a bot challenge"
+    elif answer == "huge":
+        forum.bodies["hHbLEyFr9d9wnF2rL"] = ("T", "A", "x" * (step._LW_ANSWER_MAX_BYTES + 1))
+    elif answer != "missing":
+        forum.bodies["hHbLEyFr9d9wnF2rL"] = httpx.Response(200, json=answer)
+    await _item(session, _LW_POST, "Applications are open for a fellowship")
+    reader = _Reader()
+    with caplog.at_level("INFO", logger="ai_news.pipeline.funding"):
+        await _run(session, reader)
+    assert f"funding: fetch of {_LW_POST} through LessWrong's API failed ({why})" in caplog.text
+    assert reader.reads == [] and web.fetched == []
+    lead = await _lead(session, _LW_POST)
+    assert (lead.outcome, lead.attempts) == ("unreadable", 1)
+
+
+async def test_a_long_post_is_cut_to_the_fetchs_own_cap(forum):
+    forum.bodies["hHbLEyFr9d9wnF2rL"] = ("T", "A", "<p>" + "é" * 400_000 + "</p>")
+    raw, final = await step.fetch_page(_LW_POST)
+    assert final == _LW_POST
+    assert len(raw.encode("utf-8")) <= itemops._PAGE_FETCH_MAX_BYTES
+    assert raw.startswith("<h1>T</h1>\n<p>A</p>\n<p>éé")
+
+
+async def test_a_title_or_name_is_text_never_markup(forum):
+    forum.bodies["hHbLEyFr9d9wnF2rL"] = ("<b>Close 1 May 2027</b>", "<i>a</i>", "<p>b</p>")
+    raw, _ = await step.fetch_page(_LW_POST)
+    assert raw.startswith("<h1>&lt;b&gt;Close 1 May 2027&lt;/b&gt;</h1>\n<p>&lt;i&gt;a")
+
+
+_SIMONS = "https://simons.berkeley.edu/simons-institute-call-resolution-postdoctoral-fellowships"
+_ARIA = "https://aria.org.uk/opportunity-spaces/trust-everything-everywhere/scaling-trust/funding"
+_LONG_FUNDER = ("Simons Institute for the Theory of Computing at the University of "
+                "California, Berkeley")
+
+
+async def test_a_refused_read_gets_one_repair_turn_naming_the_refusal(
+        session, web, knobs, caplog):
+    """12 to 14 Dec 2026: the Simons postdoctoral call was refused three
+    mornings for a funder over 80 characters, and dropped."""
+    assert len(_LONG_FUNDER) > funding.FUNDER_MAX
+    web.pages[_SIMONS] = _page("Simons Institute Resolution Postdoctoral Fellowships")
+    await _item(session, _SIMONS, "Call for Resolution postdoctoral fellowships")
+    reader = _Reader()
+    reader.answers[_SIMONS] = _answer("Resolution Postdoctoral Fellowships", funder=_LONG_FUNDER)
+    reader.repaired[_SIMONS] = _answer("Resolution Postdoctoral Fellowships",
+                                       funder="Simons Institute for the Theory of Computing")
+    with caplog.at_level("INFO", logger="ai_news.pipeline.funding"):
+        res = await _run(session, reader)
+    assert reader.repairs == [(_SIMONS, f"funder is {len(_LONG_FUNDER)} characters, over the "
+                                        "limit of 80")]
+    assert (res.reads, res.repairs, res.created, res.model_failures) == (2, 1, 1, 0)
+    (row,) = await _rows(session)
+    assert row.funder == "Simons Institute for the Theory of Computing"
+    assert row.deadline == date(2027, 1, 27)
+    lead = await _lead(session, _SIMONS)
+    assert (lead.outcome, lead.attempts) == ("open", 1)
+    assert f"funding: read of {_SIMONS}: refused, so asked once more (the repair turn)" \
+        in caplog.text
+    assert f"funding: read of {_SIMONS}: the repair turn's answer read as open" in caplog.text
+    assert "funding step: 2 read(s) (1 of them repair turns)" in caplog.text
+
+
+async def test_the_repair_turn_names_a_key_outside_the_grammar(session, web, knobs):
+    """16 and 17 Dec 2026: ARIA's Scaling Trust funding, one extra key each morning."""
+    web.pages[_ARIA] = _page("Scaling Trust")
+    await _item(session, _ARIA, "ARIA: applications open for Scaling Trust funding")
+    reader = _Reader()
+    reader.answers[_ARIA] = {**_answer("Scaling Trust", funder="ARIA"), "eligibility": "UK"}
+    reader.repaired[_ARIA] = _answer("Scaling Trust", funder="ARIA")
+    await _run(session, reader)
+    assert reader.repairs == [(_ARIA, "the answer's keys are wrong: 1 key(s) outside the "
+                                      "grammar (the key(s) outside the grammar: 'eligibility')")]
+    assert [r.name for r in await _rows(session)] == ["Scaling Trust"]
+
+
+class _SlowRepair(_Reader):
+    """Answers the first read at once and takes ``delay`` over the repair."""
+
+    def __init__(self, delay):
+        super().__init__()
+        self.delay = delay
+
+    async def read_funding_page(self, url, page_text, links, open_rows, today, *,
+                                repair=None):
+        import asyncio
+        if repair is not None:
+            await asyncio.sleep(self.delay)
+        return await super().read_funding_page(url, page_text, links, open_rows, today,
+                                               repair=repair)
+
+
+async def test_a_repair_cut_by_the_budget_keeps_the_first_refusal(
+        session, web, knobs, monkeypatch):
+    """The step's time runs out inside the repair turn: the page records its
+    first refusal (one attempt), it isn't rolled back to pending, and the step
+    stops."""
+    monkeypatch.setattr(step, "STEP_TIME_BUDGET_S", 0.3)
+    web.pages[_SIMONS] = _page("Simons Institute Resolution Postdoctoral Fellowships")
+    # Fetched first, so read first (leads with one fetch time go in id order).
+    await _item(session, _SIMONS, "Call for Resolution postdoctoral fellowships",
+                hours_ago=3)
+    await _item(session, "https://o.example/next", "A fellowship opens")
+    reader = _SlowRepair(5)
+    reader.answers[_SIMONS] = _answer("Resolution Postdoctoral Fellowships", funder=_LONG_FUNDER)
+    reader.repaired[_SIMONS] = _answer("Resolution Postdoctoral Fellowships", funder="Simons")
+    res = await _run(session, reader)
+    assert res.out_of_time and (res.reads, res.repairs, res.model_failures) == (2, 1, 0)
+    assert await _rows(session) == []
+    lead = await _lead(session, _SIMONS)
+    assert (lead.outcome, lead.attempts) == ("unreadable", 1)
+    assert lead.read_at is not None
+    nxt = await _lead(session, "https://o.example/next")
+    assert (nxt.outcome, nxt.attempts) == ("pending", 0)   # the step stopped
+
+
+async def test_refused_twice_is_one_refused_attempt(session, web, knobs):
+    web.pages[_SIMONS] = _page("Fellowships")
+    await _item(session, _SIMONS, "Call for postdoctoral fellowships")
+    reader = _Reader()
+    reader.answers[_SIMONS] = _answer("Fellowships", funder=_LONG_FUNDER)   # again on repair
+    res = await _run(session, reader)
+    assert len(reader.repairs) == 1 and res.repairs == 1 and res.reads == 2
+    assert await _rows(session) == []
+    lead = await _lead(session, _SIMONS)
+    assert (lead.outcome, lead.attempts) == ("unreadable", 1)
+
+
+async def test_a_failed_repair_call_leaves_the_refusal(session, web, knobs):
+    web.pages[_SIMONS] = _page("Fellowships")
+    await _item(session, _SIMONS, "Call for postdoctoral fellowships")
+    reader = _Reader()
+    reader.answers[_SIMONS] = _answer("Fellowships", funder=_LONG_FUNDER)
+    reader.repaired[_SIMONS] = RuntimeError("overloaded")
+    res = await _run(session, reader)
+    assert (res.repairs, res.model_failures) == (1, 1)
+    assert (await _lead(session, _SIMONS)).outcome == "unreadable"
+
+
+async def test_the_repair_turn_is_a_read_inside_the_cap(session, web, knobs, monkeypatch):
+    """The cap stays the feature's whole spend ceiling: with no read left, no
+    repair turn, and the refusal stands as before."""
+    monkeypatch.setattr(config, "FUNDING_MAX_READS", 1)
+    web.pages[_SIMONS] = _page("Fellowships")
+    await _item(session, _SIMONS, "Call for postdoctoral fellowships")
+    reader = _Reader()
+    reader.answers[_SIMONS] = _answer("Fellowships", funder=_LONG_FUNDER)
+    res = await _run(session, reader)
+    assert reader.repairs == [] and res.reads == 1
+    assert (await _lead(session, _SIMONS)).outcome == "unreadable"
+
+
+@pytest.mark.parametrize("first", [
+    RuntimeError("overloaded"),                                          # a failed call
+    _answer("Fellowships", deadline="2027-03-03"),                       # a date dropped
+    _answer(None, deadline=None, page="not_opportunity", funder=None, kind=None, note=None,
+            status=None),
+])
+async def test_only_a_refusal_gets_the_repair_turn(session, web, knobs, first):
+    web.pages[_SIMONS] = _page("Fellowships")
+    await _item(session, _SIMONS, "Call for postdoctoral fellowships")
+    reader = _Reader()
+    reader.answers[_SIMONS] = first
+    res = await _run(session, reader)
+    assert reader.repairs == [] and res.repairs == 0 and res.reads == 1
+
+
+async def test_a_row_recheck_refused_is_repaired_too(session, web, knobs):
+    row = _row(last_read_at=NOW - timedelta(days=8))
+    session.add(row)
+    web.pages[row.url] = _page("Org")
+    reader = _Reader()
+    reader.answers[row.url] = _answer("Org", funder=_LONG_FUNDER)
+    reader.repaired[row.url] = _answer("Org", funder="Org")
+    await _run(session, reader)
+    assert [u for u, _ in reader.repairs] == [row.url]
+    assert row.last_read_at == NOW and row.deadline == date(2027, 1, 27)
+
+
+async def test_the_repair_turn_is_the_same_conversation_once_more(monkeypatch):
+    monkeypatch.setattr(config, "FUNDING_READ_MODEL", "claude-sonnet-5-5")
+    prov = ClaudeProvider(api_key="sk-ant-test")
+    good = _answer("Org", funder="Org")
+    prov._create_checked = AsyncMock(return_value=_msg(json.dumps(good)))
+    refused = _answer("Org", funder=_LONG_FUNDER)
+    out = await prov.read_funding_page(
+        "https://org.example/f", "Page text", [], [], date(2027, 1, 20),
+        repair=(refused, "funder is 85 characters, over the limit of 80"))
+    assert out == good
+    msgs = prov._create_checked.await_args.kwargs["messages"]
+    assert [m["role"] for m in msgs] == ["user", "assistant", "user"]
+    assert "Page text" in msgs[0]["content"]
+    assert json.loads(msgs[1]["content"]) == refused
+    assert msgs[2]["content"] == prompts.FUNDING_READ_REPAIR_PROMPT.format(
+        problem="funder is 85 characters, over the limit of 80")
+    assert "funder is 85 characters" in msgs[2]["content"]
+
+
+_AISAFETY_CA = "https://aisafety.ca/opportunities/rfp-ai-safety-catalyst-projects/"
+
+
+async def test_a_spent_lead_that_turns_up_again_a_week_on_is_tried_once_more(
+        session, web, knobs, monkeypatch):
+    """aisafety.ca's RFP (closing 7 January 2027) failed its fetch on 12, 13
+    and 14 Dec 2026 and was dropped for good. A spent lead now gets one fresh
+    attempt each time it turns up again a week or more after its last one;
+    a 30-day wait would have come after the round closed. It turns up the way
+    it most likely came (the journal doesn't name a lead's source, but on 12
+    Dec it was the run's last fetch, 53 s after the one before, which is
+    where the scout's call sits): the scout lists it again."""
+    monkeypatch.setattr(config, "FUNDING_SCOUT_ENABLED", True)
+    t0 = datetime(2026, 12, 12, 19, 37, tzinfo=timezone.utc)
+    reader = _Reader()
+    reader.answers[_AISAFETY_CA] = _answer("AI Safety Catalyst Projects",
+                                           funder="CAISI Research Program at CIFAR",
+                                           kind="grant", deadline="2027-01-07")
+
+    async def morning(day, *, turns_up):
+        reader.leads = [{"title": "RFP: AI Safety Catalyst Projects",
+                         "url": _AISAFETY_CA}] if turns_up else []
+        await _run(session, reader, now=t0 + timedelta(days=day), scheduled=True)
+
+    web.pages[_AISAFETY_CA] = _http_error(503)
+    for day in (0, 1, 2):                     # 12, 13, 14 Dec: three failed fetches
+        await morning(day, turns_up=day == 0)
+    lead = await _lead(session, _AISAFETY_CA)
+    assert (lead.outcome, lead.attempts, lead.source) == ("unreadable", 3, "scout")
+    await morning(3, turns_up=False)          # 15 Dec: spent, and not seen again
+    await morning(5, turns_up=True)           # 17 Dec: seen, but under a week since
+    assert web.fetched == [_AISAFETY_CA] * 3
+    await morning(9, turns_up=True)           # 21 Dec: a week on: one fresh try, failing
+    assert web.fetched == [_AISAFETY_CA] * 4
+    await morning(10, turns_up=True)          # 22 Dec: the day after it, nothing
+    assert web.fetched == [_AISAFETY_CA] * 4
+    assert (await _lead(session, _AISAFETY_CA)).attempts == 4
+    web.pages[_AISAFETY_CA] = _page("AI Safety Catalyst Projects",
+                                    "Applications close 7 January 2027.")
+    await morning(16, turns_up=True)          # 28 Dec: up again, and read
+    assert web.fetched == [_AISAFETY_CA] * 5 and reader.reads == [_AISAFETY_CA]
+    (row,) = await _rows(session)
+    assert row.deadline == date(2027, 1, 7)
+    assert (await _lead(session, _AISAFETY_CA)).outcome == "open"

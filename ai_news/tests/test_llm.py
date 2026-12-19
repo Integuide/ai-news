@@ -2805,6 +2805,124 @@ async def test_run_tool_loop_re_emit_cut_off_at_max_tokens_raises():
     assert resp is good
 
 
+def _empty_turn(output_tokens=526):
+    """The production shape of an empty turn (2026-12-12 assembly): one
+    thinking block, no text, ``end_turn``."""
+    from types import SimpleNamespace as NS
+
+    return NS(content=[NS(type="thinking", thinking="", signature="sig")],
+              stop_reason="end_turn", container=None,
+              usage=NS(output_tokens=output_tokens))
+
+
+async def test_an_empty_re_ask_is_asked_a_second_time(caplog):
+    """19 empty turns from 2026-11-21 to 12-18 (3, then 5, then 11 a week),
+    each answered by the one re-ask; a second empty turn at assembly would
+    have meant the stub and a held edition. The maintainer's yes,
+    2026-12-19: an empty re-ask is asked once more, the same words."""
+    from unittest.mock import AsyncMock
+
+    from ai_news.llm import provider as provider_mod
+
+    prov = ClaudeProvider(api_key="sk-ant-test")
+    first, again = _empty_turn(), _empty_turn(214)
+    good = _sync_msg('{"subject": "Digest: x"}')
+    good.stop_reason = "end_turn"
+    tight = _sync_msg('{"subject": "Digest: y"}')
+    tight.stop_reason = "end_turn"
+    prov._create_checked = AsyncMock(side_effect=[first, again, good, tight])
+    with caplog.at_level("WARNING", logger="ai_news.llm.provider"):
+        await prov._run_tool_loop(
+            model="claude-fable-5-2", system="s", tools=[], dispatch={},
+            messages=[{"role": "user", "content": "hi"}], max_turns=4,
+            expect_json_object=True,
+            # One length complaint: the tighten turn must continue the
+            # conversation that holds BOTH re-asks and the good answer.
+            length_check=lambda parsed: ["subject is too long"] if "x" in parsed["subject"] else [],
+        )
+    calls = prov._create_checked.call_args_list
+    assert len(calls) == 4
+    tighten = calls[3].kwargs["messages"]
+    assert [m["role"] for m in tighten] == ["user", "assistant", "user", "assistant", "user",
+                                            "assistant", "user"]
+    assert tighten[5]["content"] == good.content
+    second = calls[2].kwargs
+    assert second["tool_choice"] == {"type": "none"}
+    msgs = second["messages"]
+    assert [m["role"] for m in msgs] == ["user", "assistant", "user", "assistant", "user"]
+    assert msgs[1]["content"] == first.content and msgs[3]["content"] == again.content
+    assert msgs[2]["content"] == msgs[4]["content"] == provider_mod._JSON_REEMIT_PROMPT
+    assert caplog.text.count("asking the model to re-emit") == 1
+    assert ("tool-loop re-emit is not a JSON object either: an empty turn again; asking"
+            " the model a second time (stop_reason=end_turn blocks={'thinking': 1}"
+            " output_tokens=214 text_len=0)") in caplog.text
+
+
+async def test_two_re_asks_at_most_and_only_after_an_empty_one():
+    """Empty three times: two re-asks, then the caller's degrade path.
+    Prose after the first re-ask: no second one."""
+    from unittest.mock import AsyncMock
+
+    from ai_news.llm import provider as provider_mod
+
+    prov = ClaudeProvider(api_key="sk-ant-test")
+    prov._create_checked = AsyncMock(side_effect=[_empty_turn(), _empty_turn(), _empty_turn()])
+    resp = await prov._run_tool_loop(
+        model="claude-fable-5-2", system="s", tools=[], dispatch={},
+        messages=[{"role": "user", "content": "hi"}], max_turns=4, expect_json_object=True,
+    )
+    assert prov._create_checked.await_count == 3
+    assert provider_mod._json_object_problem(resp) is not None   # the caller's parse raises
+
+    prose = _sync_msg("I have finished my research.")
+    prose.stop_reason = "end_turn"
+    prov._create_checked = AsyncMock(side_effect=[_empty_turn(), prose])
+    resp = await prov._run_tool_loop(
+        model="claude-fable-5-2", system="s", tools=[], dispatch={},
+        messages=[{"role": "user", "content": "hi"}], max_turns=4, expect_json_object=True,
+    )
+    assert resp is prose and prov._create_checked.await_count == 2
+
+    # An empty re-ask that did not END (a leaked pause) is not asked again.
+    paused = _empty_turn()
+    paused.stop_reason = "pause_turn"
+    prov._create_checked = AsyncMock(side_effect=[_empty_turn(), paused])
+    resp = await prov._run_tool_loop(
+        model="claude-fable-5-2", system="s", tools=[], dispatch={},
+        messages=[{"role": "user", "content": "hi"}], max_turns=4, expect_json_object=True,
+    )
+    assert resp is paused and prov._create_checked.await_count == 2
+
+    # A second re-ask cut off at max_tokens raises like the first would.
+    cut = _sync_msg('{"subject": "x"')
+    cut.stop_reason = "max_tokens"
+    prov._create_checked = AsyncMock(side_effect=[_empty_turn(), _empty_turn(), cut])
+    with pytest.raises(RuntimeError, match="re-emit stopped at max_tokens"):
+        await prov._run_tool_loop(
+            model="claude-fable-5-2", system="s", tools=[], dispatch={},
+            messages=[{"role": "user", "content": "hi"}], max_turns=4,
+            expect_json_object=True,
+        )
+
+
+async def test_assembly_survives_two_empty_turns_in_a_row(monkeypatch):
+    """Through a real caller: the edition is the editor's, not the stub."""
+    from unittest.mock import AsyncMock
+
+    from ai_news import config
+
+    monkeypatch.setattr(config, "ASSEMBLY_WEB_SEARCH", True)  # the tool-loop path
+    prov = ClaudeProvider(api_key="sk-ant-test", use_batch=False)
+    good = _sync_msg(_ASM_JSON)
+    good.stop_reason = "end_turn"
+    good.container = None
+    prov._create_checked = AsyncMock(side_effect=[_empty_turn(), _empty_turn(), good])
+    cands = [AssembleCandidate("a", "Top eval", "u1", "alignment safety", "S", relevance_score=90)]
+    res = await prov.assemble(cands, recent=[], target=5)
+    assert [i.item_id for i in res.items] == ["a"]
+    assert res.items[0].blurb == "why it matters"   # the editor's blurb, not the stub's
+
+
 async def test_assemble_degrades_to_the_stub_when_the_re_emit_is_cut_off_too(monkeypatch):
     """The same case through a real caller: the cut-off, parseable re-emit is
     not used; the deterministic stub ships with its anomaly note."""
@@ -2984,9 +3102,20 @@ async def test_create_checked_raises_when_fallback_also_refuses(monkeypatch):
     prov = ClaudeProvider(api_key="sk-ant-test")
     prov.client.messages.create = AsyncMock(side_effect=[_refusal_msg(), _refusal_msg()])
 
-    with pytest.raises(RuntimeError, match="refused"):
+    # Its own class (the tool loop's picture resend reads it), still a
+    # RuntimeError for every degrade path that read it before.
+    from ai_news.llm.provider import ModelRefusedError
+    assert issubclass(ModelRefusedError, RuntimeError)
+    with pytest.raises(ModelRefusedError, match="also refused"):
         await prov._create_checked(
             model="claude-fable-5",
+            messages=[{"role": "user", "content": "hi"}],
+        )
+    # With no fallback to ask (the primary IS the fallback), the same class.
+    prov.client.messages.create = AsyncMock(side_effect=[_refusal_msg()])
+    with pytest.raises(ModelRefusedError, match="model claude-opus-4-8 refused"):
+        await prov._create_checked(
+            model="claude-opus-4-8",
             messages=[{"role": "user", "content": "hi"}],
         )
 
@@ -4592,6 +4721,38 @@ def test_parse_revise_quick_takes_excerpt_is_tristate():
         {"item_id": "1", "blurb": None, "excerpt": "First paragraph."},
         {"item_id": "2", "blurb": None, "excerpt": ""},
         {"item_id": "3", "blurb": "b"},
+    ]}
+
+
+def test_a_cards_picture_words_parse_like_its_excerpt():
+    """``image_text`` is the words printed in the post's picture: at assembly
+    a string or None; on revise present only when given ("" takes them off,
+    absent keeps the card's). Whether the editor saw the picture is checked
+    at attach, not here."""
+    from ai_news.llm.provider import (
+        AssembleCandidate,
+        _parse_quick_takes,
+        _parse_revise_quick_takes,
+    )
+
+    cands = [AssembleCandidate(str(i), "t", f"https://q/{i}", "s", "S") for i in (1, 2, 3)]
+    out = _parse_quick_takes([{"item_id": "1", "image_text": "  Chart title\nAxis  "},
+                              {"item_id": "2", "image_text": ""},
+                              {"item_id": "3", "image_text": ["not", "text"]}], cands)
+    assert [t.image_text for t in out] == ["Chart title\nAxis", None, None]
+    data = ReviseInput(
+        subject="s", current_items=[], candidates=[], recent=[], feedback="f",
+        quick_take_candidates=[{"item_id": i, "title": "t", "url": f"https://q/{i}"}
+                               for i in ("1", "2", "3")],
+    )
+    out = _parse_revise_quick_takes(
+        {"items": [{"item_id": "1", "image_text": " Words "},
+                   {"item_id": "2", "image_text": ""},
+                   {"item_id": "3", "image_text": None}]}, data)
+    assert out == {"items": [
+        {"item_id": "1", "blurb": None, "image_text": "Words"},
+        {"item_id": "2", "blurb": None, "image_text": ""},
+        {"item_id": "3", "blurb": None},
     ]}
 
 

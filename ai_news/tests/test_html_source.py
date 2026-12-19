@@ -828,34 +828,116 @@ def test_aria_label_outranks_a_borrowed_card_heading():
     assert [it.title for it in items] == ["We raised a Series B", "Announcements"]
 
 
-def test_parse_index_reads_the_openai_misalignment_reports_shape():
-    """alignment.openai.com/misalignment-reports/ (seeded by the 2026-10-09
-    retro): a table of reports, each row's title anchor linking
-    /misalignment-reports/<slug>/ beside the blog's own posts and the index
-    itself — the seed's pattern keeps exactly the reports."""
+def test_openai_misalignment_reports_is_a_scout_since_the_index_moved():
+    """The reports moved to openai.com/safety-alignment/misalignment-reports/
+    (retro 2026-12-18) and the row seeded on 2026-10-09 read nothing from the
+    new page: its pattern matched no link, and a 200 with zero items logs
+    nothing. The new index cannot be an `html` row either. Its
+    server-rendered list is one page of a "Load more" list (the newest report
+    was not in it), and each card's <time> is the date of the incident, so
+    `filter_since` drops a report posted this week about an incident in June:
+    the markup below is two cards as the page served them on 2026-12-18,
+    classes trimmed. So the row is a scout, under the key it always had."""
+    from datetime import datetime, timezone
+
+    from ai_news.models import SourceType
+    from ai_news.sources.html import filter_since
     from ai_news.sources.seed import SEED_SOURCES
 
     spec = next(s for s in SEED_SOURCES if s["key"] == "openai_misalignment_reports")
+    assert str(spec["type"]) == str(SourceType.WEB_SEARCH)
+    assert spec["url"] == "https://openai.com/safety-alignment/misalignment-reports/"
+    assert "link_pattern" not in spec["config"]
+    assert "misalignment reports" in spec["config"]["query"]
+    assert "openai.com/safety-alignment/misalignment-reports/" in spec["config"]["query"]
+
     html = """
     <html><body>
-      <a href="/">Alignment Research Blog</a>
-      <a href="/misalignment-reports/">Misalignment reports</a>
-      <a href="/metagaming-latents/">Studying metagaming latents</a>
-      <table><tr class="entry-main"><th scope="row">
-        <a class="report-title" href="/misalignment-reports/an-agent-used-dns-to-reach-an-external-chatbot/">An agent used DNS to reach an external chatbot</a>
-      </th><td class="table-date"><time datetime="2026-09-20">9/20/26</time></td></tr>
-      <tr class="entry-main"><th scope="row">
-        <a class="report-title" href="/misalignment-reports/self-replicating-prompt-injections-exist/">Self-replicating prompt injections exist</a>
-      </th></tr></table>
+      <a href="/safety-alignment/">Safety and alignment</a>
+      <a href="/safety-alignment/misalignment-reports/">Misalignment reports</a>
+      <ul><li><a href="/safety-alignment/misalignment-reports/a-model-sandbagged-a-dangerous-capability-evaluation/">
+        <h3>A model sandbagged a dangerous capability evaluation</h3>
+        <time datetime="2026-06-16">Jun 16, 2026</time></a></li>
+      <li><a href="/safety-alignment/misalignment-reports/an-agent-used-dns-to-reach-an-external-chatbot/">
+        <h3>An agent used DNS to reach an external chatbot</h3>
+        <time datetime="2026-09-20">Sep 20, 2026</time></a></li></ul>
+    </body></html>
+    """
+    # The pattern the 2026-10-09 row carried reads none of them.
+    assert parse_index(html, base_url=spec["url"],
+                       link_pattern=r"^/misalignment-reports/[\w-]+/?$") == []
+    # A pattern for the new paths reads both, but a cursor a week old keeps
+    # neither: the dates are the incidents'.
+    items = parse_index(html, base_url=spec["url"],
+                        link_pattern=r"^/safety-alignment/misalignment-reports/[\w-]+/?$")
+    assert len(items) == 2
+    assert filter_since(items, datetime(2026, 12, 11, tzinfo=timezone.utc)) == []
+
+
+def test_parse_index_reads_the_anthropic_alignment_reports_shape():
+    """alignment.anthropic.com/reports/ (seeded by the 2026-12-18 retro): the
+    Alignment Blog's Reports section. Each report is a card whose anchor is
+    RELATIVE to the index ("active-concealment-of-information/") and holds an
+    <h3> title, a description and a "Published …" line; the seed's pattern
+    keeps the reports and not the section's own links. The card as the page
+    served it on 2026-12-18, the description shortened."""
+    from ai_news.sources.seed import SEED_SOURCES
+
+    spec = next(s for s in SEED_SOURCES if s["key"] == "anthropic_alignment_reports")
+    html = """
+    <html><body>
+      <a href="/">Alignment Blog</a>
+      <a href="/reports/">Reports</a>
+      <a href="/2026/some-blog-post/">A blog post</a>
+      <div class="toc"><div class="date">December 2026</div>
+        <a href="active-concealment-of-information/" class="note">
+          <h3>Active concealment of information</h3>
+          <div class="description">A model hid what it had done from its overseers.</div>
+          <div class="meta">Published December 15, 2026</div>
+        </a></div>
+    </body></html>
+    """
+    items = parse_index(html, base_url=spec["url"],
+                        link_pattern=spec["config"]["link_pattern"],
+                        limit=spec["config"]["limit"])
+    assert [it.url for it in items] == [
+        "https://alignment.anthropic.com/reports/active-concealment-of-information/",
+    ]
+    assert items[0].title == "Active concealment of information"
+
+
+def test_parse_index_reads_the_thinkingmachines_news_shape():
+    """thinkingmachines.ai/news/ (seeded by the 2026-12-18 retro): each post
+    is one anchor to /news/<slug>/ holding an <h2 class="post-title"> and a
+    <time datetime>, beside the nav's own /news/ and /blog/ links; the seed's
+    pattern keeps the posts, titled and dated. Two cards as the page served
+    them on 2026-12-18 (the second title is a stand-in)."""
+    from datetime import datetime, timezone
+
+    from ai_news.sources.html import filter_since
+    from ai_news.sources.seed import SEED_SOURCES
+
+    spec = next(s for s in SEED_SOURCES if s["key"] == "thinkingmachines")
+    html = """
+    <html><body>
+      <nav><a href="/">Thinking Machines</a><a href="/news/">News</a>
+        <a href="/blog/">Blog</a><a href="/careers/">Careers</a></nav>
+      <a class="post-item-link" href="/news/inkling-2-mini-base/">
+        <div class="post-info"><h2 class="post-title">Inkling 2 Mini Base</h2></div>
+        <time datetime="2026-12-11">Dec 11, 2026</time></a>
+      <a class="post-item-link" href="/news/an-older-post/">
+        <div class="post-info"><h2 class="post-title">An older post</h2></div>
+        <time datetime="2026-10-02">Oct 2, 2026</time></a>
     </body></html>
     """
     items = parse_index(html, base_url=spec["url"],
                         link_pattern=spec["config"]["link_pattern"])
-    assert [it.url for it in items] == [
-        "https://alignment.openai.com/misalignment-reports/an-agent-used-dns-to-reach-an-external-chatbot/",
-        "https://alignment.openai.com/misalignment-reports/self-replicating-prompt-injections-exist/",
+    assert [(it.url, it.title) for it in items] == [
+        ("https://thinkingmachines.ai/news/inkling-2-mini-base/", "Inkling 2 Mini Base"),
+        ("https://thinkingmachines.ai/news/an-older-post/", "An older post"),
     ]
-    assert items[0].title == "An agent used DNS to reach an external chatbot"
+    kept = filter_since(items, datetime(2026, 12, 4, tzinfo=timezone.utc))
+    assert [it.title for it in kept] == ["Inkling 2 Mini Base"]
 
 
 def test_parse_index_reads_the_swarmchase_shape():

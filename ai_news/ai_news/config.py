@@ -463,6 +463,14 @@ EDITOR_RESEARCH_MAX_USES = max(0, int(os.getenv("AI_EDITOR_RESEARCH_MAX_USES", "
 EDITOR_RESEARCH_WEB_SEARCH_MAX_USES = max(
     1, int(os.getenv("AI_EDITOR_RESEARCH_WEB_SEARCH_MAX_USES", "16"))
 )
+# Pictures one editorial call (an assembly, or one reply's revise) may look at
+# itself through view_post_images (pipeline/media.py), on top of the readings
+# every X post's pictures already carry. Each one rides every later request of
+# the call (about 1,900 tokens on Fable 5.2, measured on 9 posts' pictures on
+# 2026-12-18), so this is the spend bound: docs/ingestion.md#x-media has the
+# $ a month. 0 = the tool is not offered. At most 20: past 20 images in one
+# request the API takes none over 2000 px, and X's large photos are 2048.
+EDITOR_PICTURES_MAX = min(20, max(0, int(os.getenv("AI_EDITOR_PICTURES_MAX", "6"))))
 
 # --- Cross-day editorial memory ----------------------------------------------
 # The assembly/revise editor learns from recent maintainer feedback two ways
@@ -715,10 +723,20 @@ QUICK_TAKES_MAX = max(0, int(os.getenv("AI_QUICK_TAKES_MAX", "7")))
 # binds only a card the editor or the reviewer runs whole. The card keeps the
 # author's own line breaks (``assemble._clean_lines``), and the editors see
 # a post at the same cap. It is also the longest quote the audio edition
-# speaks as one segment (AUDIO_MAX_SCRIPT_CHARS, below). Floor 100 so a typo
-# can't blank every card.
+# speaks as one segment (AUDIO_MAX_SCRIPT_CHARS, below). 9000 (was 4000,
+# retro 2026-12-18): the maintainer asked for no length cap on a card ("rely
+# entirely on our editors to determine length") after a long post reached
+# the editors cut before the last paragraph he wanted kept. How long a card
+# runs is the editors' call through "excerpt"; what is left here is not an
+# editorial limit but the audio's: a quote is one request to the speech
+# engine, and ElevenLabs' documentation gave two per-request ceilings for
+# our voice model when read on 2026-12-18 (100,000 characters on its models
+# page, 10,000 in a search summary of the same docs), so this stays under
+# the smaller. Lifting it altogether means splitting a long quote across
+# requests in ``audio/tts.py`` first. Floor 100 so a typo can't blank every
+# card.
 QUICK_TAKE_QUOTE_MAX_CHARS = max(
-    100, int(os.getenv("AI_QUICK_TAKE_QUOTE_MAX_CHARS", "4000"))
+    100, int(os.getenv("AI_QUICK_TAKE_QUOTE_MAX_CHARS", "9000"))
 )
 # Cap on a reviewer-driven revise REPLACEMENT of the quote cards. Deliberately
 # looser than the editor's own daily pick cap: the reviewer explicitly listing
@@ -812,8 +830,9 @@ FUNDING_SCOUT_DIRECTORIES = [
         "AI_FUNDING_SCOUT_DIRECTORIES", "https://aisafety.com/funding"
     ).split(",") if u.strip().lower().startswith(("http://", "https://"))
 ]
-# Model reads (page fetch + one model call) per run: the feature's whole
-# spend ceiling. Measured 2026-12-07 on nine real pages: 2k to 10k tokens in
+# Model calls per run (a page read is one; its repair turn, when the grammar
+# refused the first answer, another): the feature's whole spend ceiling.
+# Measured 2026-12-07 on nine real pages: 2k to 10k tokens in
 # (the page excerpt, its links, the prompt) and a few hundred out at Sonnet
 # 5.5's $2/$10, about 1.5 cents a read, so 12 is about 18 cents a day at
 # most; most days read far fewer. Rechecks of rows we hold are reads like any
@@ -909,8 +928,16 @@ def require_llm() -> str:
 
 # The From address itself is MAILGUN_FROM_ADDRESS, read by integuide's
 # MailgunClient (see the deploy env templates).
-# Where "contact the maintainer" messages and the ops-panel "send test to me" go.
+# The maintainer's own address: the ops-panel "send test to me", comment and
+# signup alerts, his identity on comments and tips, and the default for the
+# addresses below.
 MAINTAINER_EMAIL = os.getenv("MAINTAINER_EMAIL", "")
+
+# Where a message from the site's contact form goes (kinds "contact" and
+# "source_suggestion"). Production sets the site's public contact address
+# there (the maintainer's ask, 2026-12-19, so these stop reaching his own
+# inbox). Unset, it is MAINTAINER_EMAIL, as it was before.
+CONTACT_EMAIL = os.getenv("CONTACT_EMAIL", "").strip() or MAINTAINER_EMAIL
 
 # Reply-To on the digest: subscriber replies go here (e.g. admin@integuide.com)
 # rather than to the DKIM-aligned From. Empty → no Reply-To header. Needs no
@@ -1663,6 +1690,33 @@ X_FETCH_TIMEOUT = float(os.getenv("X_FETCH_TIMEOUT", "20"))
 # if X changes pricing; it doesn't affect what's fetched.
 X_COST_PER_POST_USD = float(os.getenv("X_COST_PER_POST_USD", "0.005"))
 
+# --- An X post's pictures (pipeline/media.py; docs/ingestion.md#x-media) ------
+#
+# The timeline and the status lookup ask X for each post's attached photos,
+# videos and GIFs; before scoring, a model looks at each image once and writes
+# what it shows, which the scorer and both editors then read beside the post.
+# The model that looks. Chosen on 2026-12-18 by reading the same public chart
+# posts on Haiku 5.5 and Sonnet 5.5 (docs/ingestion.md#x-media has the
+# comparison and the cost); AI_DEFAULT_MODEL overrides it like every stage.
+X_MEDIA_READ_MODEL = os.getenv(
+    "AI_MEDIA_READ_MODEL", DEFAULT_MODEL_OVERRIDE or MODEL_SONNET)
+X_MEDIA_READ_EFFORT = _effort_env("AI_MEDIA_READ_EFFORT", "low")
+# Posts read in one pass (the run's, the assembly's, a reply's): the spend
+# bound, set well above a normal day (docs/ingestion.md#x-media has the
+# counts); past this many the rest are marked "not seen (over the reading
+# cap)", and a later pass may try them once more. 0 turns the reading off:
+# the editors are still told which posts carry pictures they have not seen.
+X_MEDIA_READ_MAX_POSTS = max(0, int(os.getenv("AI_MEDIA_READ_MAX_POSTS", "200")))
+# Reads in flight at once, and the whole pass's time limit: what is still
+# unread when it runs out is marked "not seen (the reading ran out of time)",
+# so a slow model API costs the pictures, never the edition's morning.
+X_MEDIA_READ_CONCURRENCY = max(1, int(os.getenv("AI_MEDIA_READ_CONCURRENCY", "6")))
+X_MEDIA_READ_BUDGET_S = max(10.0, float(os.getenv("AI_MEDIA_READ_BUDGET_S", "300")))
+# One image fetch from X's image host: its timeout, and the largest image taken
+# (3.75 MB is 5 MB once base64-encoded, the Messages API's own limit).
+X_MEDIA_FETCH_TIMEOUT = float(os.getenv("AI_MEDIA_FETCH_TIMEOUT", "15"))
+X_MEDIA_MAX_BYTES = 3_750_000
+
 
 def x_ingest_enabled() -> bool:
     """True when an X API bearer token is configured (else the adapter no-ops)."""
@@ -1708,8 +1762,9 @@ AUDIO_SCRIPT_EFFORT = _effort_env("AI_AUDIO_SCRIPT_EFFORT")
 # quick takes' quotes is a failed build, never a render. The quotes are read
 # word for word and can't be shortened, so they ride on top (each card once):
 # at most QUICK_TAKES_REVISE_MAX x QUICK_TAKE_QUOTE_MAX_CHARS, so with the
-# defaults 68,000 chars in all, ~$5.44 of speech (44,000 and ~$3.52 while the
-# quote cap was 2000); raising either knob raises it. A normal episode is
+# defaults 128,000 chars in all, ~$10.24 of speech (68,000 and ~$5.44 while
+# the quote cap was 4000; 44,000 and ~$3.52 at 2000); raising either knob
+# raises it. A normal episode is
 # ~14,200 (docs/audio.md, "Cost").
 AUDIO_MAX_SCRIPT_CHARS = max(1000, int(os.getenv("AI_AUDIO_MAX_SCRIPT_CHARS", "20000")))
 # An edition is owed an episode for this long after its send. Bounds what a

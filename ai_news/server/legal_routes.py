@@ -38,9 +38,10 @@ rides in the URL fragment and in POST bodies only; both tables cascade from
 the subscriber row), the copy of each comment emailed to the maintainer,
 which deleting the comment leaves in his mailbox (``comment_mail.py``: one
 the spam check calls spam, or one hidden on the panel first, is only
-counted), who hosts that mailbox (Google, for ``CONTACT`` and for
-production's ``MAINTAINER_EMAIL``: DNS and production settings, outside
-this repo; checked 2026-12-16), and how long a deleted record stays in the
+counted), who hosts that mailbox (Google, for ``CONTACT``, for
+production's ``MAINTAINER_EMAIL`` and for its ``CONTACT_EMAIL``, where
+contact-form messages go: DNS and production settings, outside this repo;
+checked 2026-12-16, the contact address's domain 2026-12-19), and how long a deleted record stays in the
 offline backup (repo-root ``scripts/prod_backup.py``: the whole database, encrypted,
 ``DEFAULT_KEEP`` sets on the maintainer's drive and laptop; the monthly
 cadence is the runbook's, ``docs/offline-backup.md``, not a timer).

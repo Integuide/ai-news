@@ -74,25 +74,29 @@ def _page(name: str, sentence: str) -> str:
 def _answer(name, kind, note, **over) -> dict:
     base = {"page": "own_page", "official_urls": [], "same_as": None, "name": name,
             "funder": "Example Institute", "kind": kind, "note": note, "status": "open",
-            "deadline": None, "rolling": False, "open_quote": None}
+            "deadline": None, "rolling": False, "open_quote": None,
+            "size_quote": None, "length_quote": None, "place": None, "remote": False}
     base.update(over)
     return base
 
 
 PAGES = {
-    FELLOW: _page("Example Alignment Fellowship", "Applications close 27 January 2027."),
-    FUND: _page("Open Research Fund", "We accept applications on a rolling basis."),
+    FELLOW: _page("Example Alignment Fellowship", "The fellowship runs for three months in "
+                  "London, with a monthly stipend of £3,000. Applications close 27 January 2027."),
+    FUND: _page("Open Research Fund", "Typical grants are $10,000 to $150,000. We accept "
+                "applications on a rolling basis."),
     SCHOOL: _page("Winter School on Evaluations", "Applications open on 3 February 2027."),
 }
 ANSWERS = {
     FELLOW: _answer("Example Alignment Fellowship", "fellowship",
-                    "three months of mentored research, stipend and travel",
-                    deadline="2027-01-27"),
-    FUND: _answer("Open Research Fund", "grant", "early-stage projects, $10K to $150K",
-                  rolling=True, open_quote="We accept applications on a rolling basis."),
+                    "for early-career researchers", deadline="2027-01-27",
+                    size_quote="a monthly stipend of £3,000", length_quote="three months",
+                    place="London"),
+    FUND: _answer("Open Research Fund", "grant", "for early-stage projects",
+                  size_quote="$10,000 to $150,000", rolling=True, open_quote="We accept applications on a rolling basis."),
     # The model nominates the OPENING date as the deadline: our code must refuse it.
     SCHOOL: _answer("Winter School on Evaluations", "programme",
-                    "a two-week school for early-career researchers", deadline="2027-02-03"),
+                    "for early-career researchers", deadline="2027-02-03"),
 }
 
 
@@ -111,7 +115,8 @@ class Reader(StubProvider):
     def __init__(self):
         self.reads: list[str] = []
 
-    async def read_funding_page(self, url, page_text, links, open_rows, today):
+    async def read_funding_page(self, url, page_text, links, open_rows, today, *,
+                                repair=None):
         self.reads.append(url)
         return ANSWERS[url]
 
@@ -189,6 +194,7 @@ async def _rows(s, now) -> None:
     for r in rows:
         say(f"    {r.name[:30]:30} {funding.state(r, today):9} "
             f"{digest.funding_when(r.deadline, r.rolling):22} "
+            f"{' · '.join(v for v in (r.size, r.length, r.place) if v):34} "
             f"announced={'yes' if r.announced_issue_id else 'no':3} "
             f"reminded={'yes' if r.reminded_issue_id else 'no'}")
 

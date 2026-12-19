@@ -1408,6 +1408,9 @@ synchronous web-check path — a batched assembly can't pause for a client tool.
 
     subsection("Editor-tools addendum — appended ONLY when client tools actually attach")
     block(prompts.EDITOR_TOOLS_ADDENDUM)
+    subsection("…plus, on assembly and revise, when a post in the call has a picture: "
+               "the view_post_images line (before the footer)")
+    block(prompts.editor_pictures_fragment(config.EDITOR_PICTURES_MAX))
 
     subsection("Gating matrix — _editor_tools() under each config state (real helper)")
     note("The addendum never promises a tool the call doesn't carry: when nothing "

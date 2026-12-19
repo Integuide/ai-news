@@ -818,10 +818,10 @@ async def test_an_invented_number_is_an_error_and_cents_are_not_invented(session
     assert any("nowhere in the edition" in e for e in sm.validate(s2, d2).errors)
 
 
-# A card near the QUICK_TAKE_QUOTE_MAX_CHARS clamp (4,000; 2,000 until the
-# 2026-12-11 retro): 3,967 characters.
-_LONG_QUOTE = ("Models are getting better fast. " * 124).strip()
-assert 3_900 < len(_LONG_QUOTE) < config.QUICK_TAKE_QUOTE_MAX_CHARS
+# A card near the QUICK_TAKE_QUOTE_MAX_CHARS clamp (9,000; 2,000 until the
+# 2026-12-11 retro and 4,000 until the 2026-12-18 one): 8,959 characters.
+_LONG_QUOTE = ("Models are getting better fast. " * 280).strip()
+assert 8_900 < len(_LONG_QUOTE) < config.QUICK_TAKE_QUOTE_MAX_CHARS
 
 
 def _long_cards(n: int) -> list[dict]:

@@ -7,14 +7,16 @@ and calls the model is ``ai_news/pipeline/funding.py``.
 
 The whole design turns on one rule: **a date is printed only when our own code
 found it written out, day, month and year, inside one text node of the HTML
-our own fetch received from the opportunity's own page, in the sentence
-stored beside it** (:func:`written_dates`, :func:`deadline_sentence`), and
+our own fetch received from the opportunity's own page (a LessWrong post or
+comment: the HTML the forum's API gave for it), in the sentence stored
+beside it** (:func:`written_dates`, :func:`deadline_sentence`), and
 the link a reader gets is that page. The model only nominates the date;
 whether the sentence means "the deadline" is narrowed by a closing-word rule
 and otherwise rests on the model's reading and the reviewer, who is shown
-the sentence. :func:`validate_read` is the only reader of the model's answer
-and the only way a date reaches a row; :func:`record_read` is the only writer
-of a row from a read.
+the sentence. The size, length and place beside it follow the same rule
+(:func:`find_facts`, ``ai_news/funding_facts.py``). :func:`validate_read` is
+the only reader of the model's answer and the only way a date reaches a row;
+:func:`record_read` is the only writer of a row from a read.
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ import logging
 import re
 import unicodedata
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from datetime import date, datetime, timedelta, timezone
 from typing import NamedTuple
@@ -32,7 +34,7 @@ from urllib.parse import urlsplit, urlunsplit
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ai_news import config
+from ai_news import config, funding_facts
 from ai_news.anomalies import note_anomaly
 from ai_news.models import FundingLead, FundingOpportunity, Issue, IssueStatus
 from ai_news.sources.base import strip_tracking_params
@@ -49,10 +51,16 @@ STATUSES = ("open", "closed", "unclear")
 ANSWER_KEYS = frozenset({
     "page", "official_urls", "same_as", "name", "funder", "kind", "note",
     "status", "deadline", "rolling", "open_quote",
+    "size_quote", "length_quote", "place", "remote",
 })
 NAME_MAX = 120
 FUNDER_MAX = 80
 NOTE_MAX = 200
+PLACE_MAX = 40
+# The standard facts beside the date, each a display text our code made and
+# the sentences of the page it was read from (docs/funding.md, "Size, length
+# and place").
+FACTS = ("size", "length", "place")
 # The longest sentence our code stores beside a date (and a rolling quote).
 QUOTE_MAX = 400
 OFFICIAL_URLS_MAX = 3
@@ -61,7 +69,8 @@ OFFICIAL_URLS_MAX = 3
 OPEN_QUOTE_MIN = 10
 # Consecutive failed reads after which an undated row closes as page_gone.
 READ_FAILURES_GONE = 3
-# Reads of an unreadable lead before it is settled.
+# Reads of an unreadable lead on the runs after it is found; once spent, it is
+# read again only when it turns up again (``lead_is_due``).
 LEAD_ATTEMPTS_MAX = 3
 # A URL longer than this many UTF-8 BYTES is not a lead: the columns hold 2048
 # characters, and ``url_key`` is in a unique index, where Postgres refuses an
@@ -589,6 +598,31 @@ def _holds_rolling_word(text: str) -> bool:
                     for p in _ROLLING_PHRASES for i in range(len(toks) - len(p) + 1)))
 
 
+def _holds_whole(text: str, part: str) -> bool:
+    """Does ``part`` sit in ``text`` with a ``_clear`` character, or the
+    text's edge, at both ends (so not cut inside a word)?"""
+    i = text.find(part)
+    while i >= 0:
+        j = i + len(part)
+        if (i == 0 or _clear(text[i - 1])) and (j == len(text) or _clear(text[j])):
+            return True
+        i = text.find(part, i + 1)
+    return False
+
+
+def _sentences_holding(page, quote: str | None):
+    """Every ``(line, sentence)`` of ``page``, in order, whose sentence (at
+    most ``QUOTE_MAX`` characters) holds ``quote`` whole, both ``_fold``ed:
+    how our code finds on the page the words a model says it copied."""
+    q = _fold(quote)
+    if not q:
+        return
+    for line in as_page(page)._lines:
+        for a, b in line.sentences:
+            if b - a <= QUOTE_MAX and _holds_whole(_fold(line.text[a:b]), q):
+                yield line, line.text[a:b]
+
+
 def open_sentence(page, quote: str | None) -> str | None:
     """The sentence our code finds for a rolling read's ``open_quote``, or
     None: the first sentence (at most ``QUOTE_MAX`` characters) inside which
@@ -598,31 +632,146 @@ def open_sentence(page, quote: str | None) -> str | None:
     word, and the whole LINE it sits in holding nothing date-like by the
     loose count ("Applications are rolling; apply by October 18" is not
     rolling). What is kept is the whole sentence (``_stored``)."""
-    q = _fold(quote)
-    if len(q) < OPEN_QUOTE_MIN:
+    if len(_fold(quote)) < OPEN_QUOTE_MIN:
         return None
+    for line, sentence in _sentences_holding(page, quote):
+        if _holds_rolling_word(sentence) and date_like_count(line.text) == 0:
+            return _stored(sentence)
+    return None
+
+
+# --- Size, length and place ------------------------------------------------------------
+
+
+# A sentence that names a place must also hold one of these, and one that
+# makes a row remote one of REMOTE_WORDS, no "not" and no question mark ("Can I
+# take part remotely?"). Filters, like the closing words: whether the sentence
+# is about where the fellow works is the model's reading and the reviewer's.
+PLACE_WORDS = frozenset(
+    "in at from location locations venue person onsite based where place residency residential "
+    "campus office format".split())
+REMOTE_WORDS = frozenset({"remote", "remotely"})
+_NEGATIVES = frozenset({"no", "not", "cannot", "never", "t", "nor", "without", "unavailable",
+                        "impossible", "excluded", "unable", "isn", "aren"})   # "can't" is "can", "t"
+
+
+def _place_sentence(page, place: str) -> str | None:
+    """The first sentence of ``page`` that holds ``place`` exactly as the
+    page spells it (``_clear`` at both ends) and a ``PLACE_WORDS`` word."""
     for line in as_page(page)._lines:
-        dateless: bool | None = None   # the line's loose count, once, when first asked
+        if place not in line.text:
+            continue
+        for a, b in line.sentences:
+            sentence = _stored(line.text[a:b]) if b - a <= QUOTE_MAX else ""
+            if _holds_whole(sentence, place) and not PLACE_WORDS.isdisjoint(loose_tokens(sentence)):
+                return sentence
+    return None
+
+
+def _remote_sentence(page) -> str | None:
+    """The first sentence of ``page`` that says something is remote."""
+    for line in as_page(page)._lines:
+        if REMOTE_WORDS.isdisjoint(loose_tokens(line.text)):
+            continue
         for a, b in line.sentences:
             if b - a > QUOTE_MAX:
                 continue
-            sentence = line.text[a:b]
-            folded = _fold(sentence)
-            i = folded.find(q)
-            while i >= 0:
-                j = i + len(q)
-                if ((i == 0 or _clear(folded[i - 1]))
-                        and (j == len(folded) or _clear(folded[j]))):
-                    break
-                i = folded.find(q, i + 1)
-            if i < 0 or not _holds_rolling_word(sentence):
-                continue
-            if dateless is None:
-                dateless = date_like_count(line.text) == 0
-            if not dateless:
-                break   # no sentence of this line can be rolling
-            return _stored(sentence)
+            sentence = _stored(line.text[a:b])
+            toks = loose_tokens(sentence)
+            if (not REMOTE_WORDS.isdisjoint(toks) and _NEGATIVES.isdisjoint(toks)
+                    and not sentence.endswith("?")):
+                return sentence
     return None
+
+
+def find_facts(
+    page, *, size_quote: str | None, length_quote: str | None, place: str | None, remote: bool,
+) -> tuple[dict[str, str], dict[str, list[str]], list[str]]:
+    """What our code finds on ``page`` for the facts the model pointed at:
+    ``({fact: display text}, {fact: [the page's sentences]}, problems)``,
+    holding only the facts it found.
+
+    Size and length: of the sentences that hold the model's quote
+    (``_sentences_holding``), those that state the quote's one figure in a way
+    our code can read whole (``funding_facts.stated``) must all read the same,
+    and none of the others may speak against it; the first is stored.
+    What is printed is our reading of the page's
+    sentence; none of the model's words are. Place: the model's few words,
+    printed only when the page holds them letter for letter, and "remote"
+    only when a sentence of the page says so."""
+    facts: dict[str, str] = {}
+    quotes: dict[str, list[str]] = {}
+    problems: list[str] = []
+    for fact, quote, read in (("size", size_quote, funding_facts.amounts),
+                              ("length", length_quote, funding_facts.durations)):
+        if not quote:
+            continue
+        figure = funding_facts.points_at(read, quote)
+        if figure is None:
+            problems.append(f"{fact} dropped: {fact}_quote does not hold one figure")
+            continue
+        found: dict[str, str] = {}   # {what we would print: the first sentence that says it}
+        unread = []
+        for _line_, sentence in _sentences_holding(page, quote):
+            sentence = _stored(sentence)
+            text = funding_facts.stated(read, figure, sentence)
+            if text is None:
+                unread.append(sentence)
+            else:
+                found.setdefault(text, sentence)
+        if not found:
+            problems.append(f"{fact} dropped: no sentence of the page holds {fact}_quote in a way "
+                            "our code can read whole")
+        elif len(found) > 1 or any(
+                funding_facts.speaks_against(read, figure, s, t) for s in unread for t in found):
+            problems.append(f"{fact} dropped: the sentences holding {fact}_quote differ")
+        else:
+            ((facts[fact], sentence),) = found.items()
+            quotes[fact] = [sentence]
+    where: list[str] = []
+    held: list[str] = []
+    if place:
+        sentence = None if not _place_like(place) else _place_sentence(page, place)
+        if sentence is None:
+            problems.append("place dropped: no sentence of the page names it as written")
+        else:
+            where.append(place)
+            held.append(sentence)
+    if remote and len(where) == (1 if place else 0):
+        # A place our code could not find is left blank whole: "Remote" alone
+        # would say an in-person programme with one remote phase is remote.
+        sentence = _remote_sentence(page)
+        if sentence is None:
+            problems.append("remote dropped: no sentence of the page says so")
+        else:
+            where.append("remote" if where else "Remote")
+            if sentence not in held:
+                held.append(sentence)
+    if where:
+        facts["place"], quotes["place"] = ", ".join(where), held
+    return facts, quotes, problems
+
+
+def _place_like(text: str) -> bool:
+    """Letters and the few marks a place name is written with, starting with
+    a capital, and no word of REMOTE_WORDS (that is ``remote``'s to say)."""
+    return (text[0].isupper()
+            and all(ch.isalpha() or ch in " ,.'’&/-" or unicodedata.category(ch)[0] == "M"
+                    for ch in text)
+            and REMOTE_WORDS.isdisjoint(loose_tokens(text))
+            and not holds_date_or_address(text))
+
+
+def _on_page(page, sentences) -> bool:
+    """Does ``page`` still hold every one of ``sentences`` (as ``_stored``)?"""
+    wanted = set(sentences or ())
+    if not wanted:
+        return False
+    for line in as_page(page)._lines:
+        wanted -= {_stored(line.text[a:b]) for a, b in line.sentences if b - a <= QUOTE_MAX}
+        if not wanted:
+            return True
+    return False
 
 
 # --- Name, funder and note -----------------------------------------------------------
@@ -727,6 +876,9 @@ class Read:
     official_urls: tuple[str, ...] = ()
     problems: tuple[str, ...] = ()
     closed_by_past_date: bool = False
+    # The facts our code found (``find_facts``), and the page's sentences for each.
+    facts: dict[str, str] = field(default_factory=dict)
+    fact_quotes: dict[str, list[str]] = field(default_factory=dict)
 
 
 def _control_chars(text: str) -> bool:
@@ -763,6 +915,9 @@ def validate_read(
       open);
     - ``rolling`` is kept only when ``open_sentence`` finds a sentence for
       ``open_quote``, which becomes that sentence;
+    - ``size_quote``, ``length_quote``, ``place`` and ``remote`` only point:
+      ``find_facts`` gives the facts our code finds for them. One it can't
+      find is blank, never a refusal;
     - ``same_as`` is kept only when it is one of ``given_ids``;
     - each ``official_urls`` entry is kept only when it is one of
       ``page_links`` (compared by ``url_key``), and what is kept is the
@@ -794,7 +949,8 @@ def validate_read(
     texts: dict[str, str | None] = {}
     for key, limit in (("name", NAME_MAX), ("funder", FUNDER_MAX), ("note", NOTE_MAX),
                        ("kind", None), ("status", None), ("open_quote", QUOTE_MAX),
-                       ("same_as", None), ("deadline", None)):
+                       ("same_as", None), ("deadline", None), ("size_quote", QUOTE_MAX),
+                       ("length_quote", QUOTE_MAX), ("place", None)):
         value = answer[key]
         if value is None:
             texts[key] = None
@@ -805,7 +961,7 @@ def validate_read(
             return refuse(f"{key} holds a control character")
         value = " ".join(_strip_format(value).split())
         if limit is not None and len(value) > limit:
-            return refuse(f"{key} is over {limit} characters")
+            return refuse(f"{key} is {len(value)} characters, over the limit of {limit}")
         texts[key] = value
     if texts["kind"] is not None and texts["kind"] not in KINDS:
         return refuse("kind is not one of " + ", ".join(KINDS))
@@ -818,8 +974,9 @@ def validate_read(
         deadline = _iso_date(texts["deadline"])
         if deadline is None:
             return refuse("deadline is not a real date")
-    if not isinstance(answer["rolling"], bool):
-        return refuse("rolling is not true or false")
+    for key in ("rolling", "remote"):
+        if not isinstance(answer[key], bool):
+            return refuse(f"{key} is not true or false")
     urls = answer["official_urls"]
     if not isinstance(urls, list) or not all(isinstance(u, str) for u in urls):
         return refuse("official_urls is not a list of text")
@@ -892,6 +1049,15 @@ def validate_read(
                             f"open_quote (at least {OPEN_QUOTE_MIN} characters)")
             rolling = False
 
+    place = texts["place"]
+    if place and len(place) > PLACE_MAX:
+        problems.append(f"place dropped: over {PLACE_MAX} characters")
+        place = None
+    facts, fact_quotes, dropped = find_facts(
+        page, size_quote=texts["size_quote"], length_quote=texts["length_quote"],
+        place=place, remote=answer["remote"])
+    problems += dropped
+
     same_as = texts["same_as"]
     if same_as is not None and same_as not in {str(i) for i in given_ids}:
         problems.append("same_as dropped: not among the ids given")
@@ -903,6 +1069,7 @@ def validate_read(
         note=note, deadline=deadline, deadline_quote=deadline_quote, nominated=nominated,
         rolling=rolling, open_quote=open_quote, same_as=same_as,
         problems=tuple(problems), closed_by_past_date=closed_by_past_date,
+        facts=facts, fact_quotes=fact_quotes,
     )
 
 
@@ -989,14 +1156,28 @@ def last_look_due(row, now: datetime) -> bool:
     )
 
 
+def facts_due(row) -> bool:
+    """A row first read before a read looked for its size, length and place
+    (``fact_quotes`` NULL), whose last try was a read that confirmed it. One
+    early read: whatever comes of it, this is then False (a confirming read
+    writes ``fact_quotes``; any other leaves ``last_attempt_at`` later than
+    ``last_read_at``) and the row waits its period like any other."""
+    return (row.fact_quotes is None and row.last_read_at is not None
+            and (row.last_attempt_at is None
+                 or _aware(row.last_attempt_at) <= _aware(row.last_read_at)))
+
+
 def routine_due(row, now: datetime, today: date) -> bool:
     """3. Every open row, dated or undated, once ``FUNDING_RECHECK_DAYS`` ×
     (``read_failures`` + 1) have passed since its page was last read or
     tried (``last_tried``). So a page whose reads keep failing is tried at
     ever longer gaps, and a failed model call, which stamps the attempt but
-    counts no failure, waits one period like a read."""
+    counts no failure, waits one period like a read. A row never read for
+    its size, length and place is due at once, once (``facts_due``)."""
     if state(row, today) != "open":
         return False
+    if facts_due(row):
+        return True
     step = timedelta(days=config.FUNDING_RECHECK_DAYS) * ((row.read_failures or 0) + 1)
     return now >= last_tried(row) + step
 
@@ -1005,19 +1186,28 @@ def lead_is_due(lead: FundingLead | None, opportunity_state: str | None,
                 now: datetime) -> bool:
     """Is a lead with this ``url_key`` read (again)? docs/funding.md, "Leads":
     a new URL, yes; a ``pending`` one (found, never read), yes; an
-    ``unreadable`` one until ``LEAD_ATTEMPTS_MAX`` attempts; an ``unclear``
-    one once ``FUNDING_RECHECK_DAYS`` have passed since its read (a page that
-    gave no sign either way may say more next week); a ``closed`` one, or one
-    whose opportunity has since closed, once ``FUNDING_LEAD_RETRY_DAYS`` have
+    ``unreadable`` one until ``LEAD_ATTEMPTS_MAX`` attempts, and once those
+    are spent, once more each time it turns up again at least
+    ``FUNDING_RECHECK_DAYS`` after its last attempt (a page down three
+    mornings running may be up the next week); an ``unclear`` one once
+    ``FUNDING_RECHECK_DAYS`` have passed since its read (a page that gave no
+    sign either way may say more next week); a ``closed`` one, or one whose
+    opportunity has since closed, once ``FUNDING_LEAD_RETRY_DAYS`` have
     passed. Everything else (not an opportunity, points elsewhere, an open or
-    dismissed opportunity) is settled."""
+    dismissed opportunity) is settled.
+
+    Only a lead that turns up again is asked this about a spent attempt
+    count: the run carries an unreadable lead to its next run only while it
+    has attempts left (``pipeline/funding._carried_leads``)."""
     if lead is None:
         return True
     if lead.outcome == "pending":
         return True
     if lead.outcome == "unreadable":
-        return (lead.attempts or 0) < LEAD_ATTEMPTS_MAX
-    if lead.outcome == "unclear":
+        if (lead.attempts or 0) < LEAD_ATTEMPTS_MAX:
+            return True
+        wait = config.FUNDING_RECHECK_DAYS
+    elif lead.outcome == "unclear":
         wait = config.FUNDING_RECHECK_DAYS
     elif lead.outcome == "closed" or (lead.outcome == "open" and opportunity_state == "closed"):
         wait = config.FUNDING_LEAD_RETRY_DAYS
@@ -1040,6 +1230,8 @@ class Recorded:
     row: FundingOpportunity | None = None
     created: bool = False
     official_urls: tuple[str, ...] = ()
+    # An announced row's size, length and place were read for the first time.
+    facts_filled: bool = False
 
 
 async def _rows_for_keys(session: AsyncSession, keys: set[str]) -> list[FundingOpportunity]:
@@ -1187,6 +1379,57 @@ def _set_deadline(row: FundingOpportunity, read: Read, page: PageText, now: date
         row.deadline_quote = read.open_quote if read.rolling else None
 
 
+def _still_reads(fact: str, text: str, sentences: list[str]) -> bool:
+    """Does today's grammar still read a held size or length from its
+    sentence? So a figure read wrongly goes at the next read once the grammar
+    is put right, instead of standing until its page changes."""
+    read = {"size": funding_facts.amounts, "length": funding_facts.durations}.get(fact)
+    return read is None or any(
+        text == f.text() == funding_facts.stated(read, f.figures, sentences[0])
+        for f in read(sentences[0]))
+
+
+def _says_more(row: FundingOpportunity) -> bool:
+    """Does the row's note give a sum, or a length of time, the row has no
+    size, or no length, for? Loose on purpose: a note kept is only longer."""
+    note = row.note or ""
+    return bool((not row.size and re.search(r"[$€£¥₹₩]|\b[A-Z]{3}\s?[0-9]", note))
+                or (not row.length and re.search(
+                    r"(?:[0-9]|\b(?:" + "|".join(funding_facts.NUMBER_WORDS)
+                    + r"))[\s\-‐‑–](?:day|week|month|year)", note, re.IGNORECASE)))
+
+
+def _set_facts(row: FundingOpportunity, read: Read, page: PageText, notes: list[str]) -> bool:
+    """An open read of the row's own page: its size, length and place. A
+    fact we hold stands while the page still holds every sentence it was
+    read from (and our code still reads it there: ``_still_reads``), so what a
+    reader sees moves when the page does and never because the model pointed
+    somewhere else this week; otherwise the read's own, or none. The read that first looks for them also replaces the note,
+    which until then was asked to carry the size and the length too, unless
+    the note gives one our code did not find (``_says_more``).
+    Returns whether this was that read, on an announced row."""
+    first = row.fact_quotes is None
+    quotes: dict[str, list[str]] = {}
+    for fact in FACTS:
+        old, sentences = getattr(row, fact), (row.fact_quotes or {}).get(fact)
+        if old and _on_page(page, sentences) and _still_reads(fact, old, sentences):
+            quotes[fact] = sentences
+            continue
+        new = read.facts.get(fact)
+        if new:
+            quotes[fact] = read.fact_quotes[fact]
+        if not first and new != old and row.announced_issue_id is not None:
+            # No value in it: a place is a page's own words, and the notes are
+            # read by the revise editor as ours.
+            notes.append(f"opportunity {row.id}'s {fact} on /grants "
+                         f"{'changed' if new else 'was removed'} on this read of its page")
+        setattr(row, fact, new)
+    row.fact_quotes = quotes
+    if first and read.note and not _says_more(row):
+        row.note = read.note
+    return first and row.announced_issue_id is not None
+
+
 async def record_read(
     session: AsyncSession, read: Read | None, *, url: str, final_url: str | None = None,
     page: PageText | str = "", source: str | None = None, now: datetime | None = None,
@@ -1254,6 +1497,16 @@ async def _apply_read(
             await note_lead(session, url, source=source, outcome=outcome, opportunity=row, now=now)
         return Recorded(outcome, row, created, tuple(urls))
 
+    async def confirmed(own: FundingOpportunity) -> Recorded:
+        own.last_read_at = now
+        own.read_failures = 0
+        _set_deadline(own, read, page, now, notes)
+        filled = _set_facts(own, read, page, notes)
+        await session.flush()
+        rec = await done("open", own)
+        rec.facts_filled = filled
+        return rec
+
     if row is not None:
         own: FundingOpportunity | None = row
     else:
@@ -1288,11 +1541,7 @@ async def _apply_read(
         extension = timedelta(days=config.FUNDING_EXTENSION_MAX_DAYS)
         if (verdict == "open" and read.deadline is not None and own.deadline is not None
                 and own.deadline < read.deadline <= own.deadline + extension):
-            own.last_read_at = now
-            own.read_failures = 0
-            _set_deadline(own, read, page, now, notes)
-            await session.flush()
-            return await done("open", own)
+            return await confirmed(own)
         await session.flush()
         return await done(verdict or "unreadable", own)
 
@@ -1327,11 +1576,7 @@ async def _apply_read(
 
     # verdict == "open"
     if own is not None:
-        own.last_read_at = now
-        own.read_failures = 0
-        _set_deadline(own, read, page, now, notes)
-        await session.flush()
-        return await done("open", own)
+        return await confirmed(own)
     new = FundingOpportunity(
         url=(final_url or url).strip(), url_key=url_key(final_url or url),
         name=read.name, funder=read.funder, kind=read.kind, note=read.note,
@@ -1340,6 +1585,7 @@ async def _apply_read(
             read.open_quote if read.rolling else None),
         rolling=read.rolling, first_seen_at=now, last_read_at=now, last_attempt_at=now,
         read_failures=0,
+        **{fact: read.facts.get(fact) for fact in FACTS}, fact_quotes=dict(read.fact_quotes),
     )
     session.add(new)
     await session.flush()
@@ -1408,6 +1654,8 @@ def snapshot(listings) -> list[dict]:
             "funder": row.funder, "kind": row.kind, "note": row.note or "",
             "url": row.url, "deadline": row.deadline.isoformat() if row.deadline else "",
             "rolling": bool(row.rolling), "deadline_quote": row.deadline_quote or "",
+            **{fact: getattr(row, fact) or "" for fact in FACTS},
+            "fact_quotes": dict(row.fact_quotes or {}),
         }
         for row, why in listings
     ]
