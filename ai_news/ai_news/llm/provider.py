@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import NamedTuple
 
-from ai_news import config
+from ai_news import config, funding
 from ai_news.models import ITEM_AUTHOR_MAX_LEN
 from ai_news.anomalies import note_anomaly
 from ai_news.llm import openrouter, pricing, prompts
@@ -848,10 +848,12 @@ class ReviseResult:
     # (validated in _parse_revise_releases; capped at config.RELEASES_REVISE_MAX;
     # the apply step refuses a release a past edition listed).
     releases: dict | None = None
-    # "Funding and Fellowships" patch, remove-only: None (absent, null or
-    # malformed) keeps every line; ``{"remove": [opportunity_id, ...]}``
-    # takes those lines out and dismisses their rows (validated in
-    # _parse_revise_funding: only ids the edition lists survive).
+    # "Funding and Fellowships" patch: None (absent, null or malformed)
+    # changes nothing; ``{"remove": [opportunity_id, ...]}`` takes those lines
+    # out and dismisses their rows (only ids the edition lists survive),
+    # ``"read": [url, ...]`` has those pages read now, and ``"edit": [...]``
+    # rewords rows (all validated in _parse_revise_funding; docs/funding.md,
+    # "The editor's changes").
     funding: dict | None = None
     # "Claude's Vibes" patch, tri-state like the others: None (field omitted —
     # no opinion) keeps the column verbatim; ``{"drop": True}`` removes it;
@@ -1102,7 +1104,7 @@ class CorrectionResult:
     ``cost`` ("" clears a figure). ``icymi``: ``{url}`` plus ``remove`` or
     ``blurb`` + ``blurb_spans``. ``checkins``: ``{kind, url, update, spans,
     links}``. ``funding``: the opportunity ids of the lines to remove (a
-    funding line is never reworded). ``vibes``: ``{text, spans}`` or None. ``subject``: the new
+    correction never rewords a sent edition's funding line). ``vibes``: ``{text, spans}`` or None. ``subject``: the new
     subject or None. ``note`` is the reader-facing correction note and
     ``reply`` the editor's message to the maintainer. ``refused`` is what the
     parser turned away, in OUR words (an addition, a changed link, a link the
@@ -1155,6 +1157,7 @@ class LLMProvider(ABC):
         editorial_memo: str | None = None,
         yesterday_context: str | None = None,
         toolkit=None,
+        near_cut_candidates: list[AssembleCandidate] | None = None,
     ) -> AssembleResult:
         ...
 
@@ -1608,12 +1611,17 @@ class _IdCheck:
     an answer the editor did not correct.
 
     ``corrected`` is how many unknown ids the editor fixed when asked; the
-    caller files the anomaly, since only it knows its stage."""
+    caller files the anomaly, since only it knows its stage.
 
-    def __init__(self, specs, valid_ids, id_by_url: dict[str, str]):
+    ``story_only`` are ids the call gave for stories alone (assembly's JUST
+    UNDER THE CUT titles): only the story parser knows them, so one named in
+    any other list is asked about too, with a line saying where it may go."""
+
+    def __init__(self, specs, valid_ids, id_by_url: dict[str, str], story_only=()):
         self.specs = specs
         self.valid_ids = {str(v) for v in valid_ids}
         self.id_by_url = id_by_url
+        self.story_only = {str(v) for v in story_only}
         self.corrected = 0
 
     def _names(self, d: dict, by_ref: bool) -> str | None:
@@ -1652,7 +1660,12 @@ class _IdCheck:
         for path, name, by_ref, _, _ in self.specs:
             for d in _walk_entries(parsed, path):
                 raw = d.get("item_id")
-                if raw in (None, "", "null") or self._names(d, by_ref):
+                if raw in (None, "", "null"):
+                    continue
+                if name != "items" and str(raw) in self.story_only:
+                    out.append((name, d, str(raw)))
+                    continue
+                if self._names(d, by_ref):
                     continue
                 if by_ref and _is_http_url(d.get("url")):
                     continue  # a story with a real URL is placed as an addition
@@ -1664,11 +1677,24 @@ class _IdCheck:
         opening words are the writer's OWN text from this conversation and the
         suggested ids are ours, so the lines ride unfenced."""
         lines: list[str] = []
+        url_ok = {name: ok for _, name, _, ok, _ in self.specs}
         for name, d, stray in self._strays(parsed):
             opening = next(
                 (" ".join(v.split())[:60] for v in
                  (d.get(k) for k in ("blurb", "name", "title", "note"))
                  if isinstance(v, str) and v.strip()), "")
+            if stray in self.story_only:
+                lines.append(
+                    f'- in "{name}", item_id {stray}'
+                    + (f', the entry beginning "{opening}\u2026"' if opening else "")
+                    + ': that id is a JUST UNDER THE CUT title, which runs only as a '
+                    'story, in "items"; '
+                    + ("here, give the piece by its url with no item_id"
+                       if url_ok.get(name) else
+                       "this list takes only the candidates' ids, so give this entry "
+                       "one of those or it will be dropped")
+                )
+                continue
             near = _near_ids(stray, self.valid_ids)
             lines.append(
                 f'- in "{name}", item_id {stray[:60]}'
@@ -2468,6 +2494,21 @@ def _web_fetch_tool(model: str, max_uses: int) -> dict | None:
     if config.ASSEMBLY_WEB_FETCH_CONTENT_TOKENS > 0:
         tool["max_content_tokens"] = config.ASSEMBLY_WEB_FETCH_CONTENT_TOKENS
     return tool
+
+
+def _correction_tools(model: str) -> list[dict]:
+    """The correction call's read-only web tools (``provider.correct``): web
+    search and web fetch, each only when its budget is above 0, fetch only on
+    a model that takes it. The same list rides the tighten continuation, so
+    the request's tools never change inside one conversation."""
+    tools = []
+    if config.CORRECTION_WEB_SEARCH_MAX_USES > 0:
+        tools.append(_web_search_tool(model, config.CORRECTION_WEB_SEARCH_MAX_USES))
+    if config.CORRECTION_WEB_FETCH_MAX_USES > 0:
+        fetch = _web_fetch_tool(model, config.CORRECTION_WEB_FETCH_MAX_USES)
+        if fetch is not None:
+            tools.append(fetch)
+    return tools
 
 
 def _strip_fetch_addendum(system):
@@ -4699,32 +4740,135 @@ def _funding_ids(raw, known: set[str]) -> tuple[list[str], int]:
     return out, bad
 
 
-def _parse_revise_funding(raw, data: "ReviseInput") -> dict | None:
-    """The revise JSON's optional ``funding`` patch → ``{"remove": [ids]}``,
-    or None to keep every line.
+# The editor's funding patch reads at most this many pages, and rewords at
+# most this many rows, in one revise (pipeline/funding.EDITOR_PAGES_MAX is the
+# reads' own cap, the pages a read points to included).
+FUNDING_EDITOR_READS_MAX = 3
+FUNDING_EDITOR_EDITS_MAX = 5
+_FUNDING_PATCH_KEYS = frozenset({"remove", "read", "edit"})
 
-    Remove-only (docs/funding.md: a line's name, date and link come from the
-    opportunity's own page, so a person can remove a line, never edit or add
-    one). Absent, null, not an object, or a ``remove`` that is absent, null
-    or names no line of the edition → None. Each id must be one the call was
-    shown (``data.funding``); an unknown or malformed one is ignored with a
-    ``revise`` anomaly (``_funding_ids`` sorts them)."""
+
+def _parse_revise_funding(raw, data: "ReviseInput") -> dict | None:
+    """The revise JSON's optional ``funding`` patch → ``{"remove": [ids],
+    "read": [urls], "edit": [{"id", field: text, ...}]}`` (each list
+    present only when it kept something), or None to change nothing.
+
+    docs/funding.md, "The editor's changes". ``remove`` names lines the call
+    was shown (``data.funding``); an unknown or malformed id is ignored
+    (``_funding_ids``), never matched to a line by guesswork. ``read`` is
+    page addresses for our code to read now, as the daily step reads them:
+    a line's date, size, length, place and link only ever come from such a
+    read. ``edit`` rewords a row's name, funder, kind or note, by its id;
+    each field must pass the read's own rules for it (``funding.editor_text``),
+    and an entry with any field outside them, or any key but ``id`` and those
+    fields, is refused whole. Absent or null → None; not an object → None
+    and a note. What the grammar refuses files one ``funding`` note in our
+    words per reason (the changes it covers by number), so a long refused
+    list can't crowd the run's other notes out of the ledger."""
     if raw is None:
         return None
     if not isinstance(raw, dict):
         logger.warning("revise funding patch: not an object (%s) — ignored, lines kept",
                        type(raw).__name__)
+        note_anomaly("funding", "the revise editor's funding patch was not an object, so "
+                                "nothing in Funding and Fellowships was changed")
         return None
-    if raw.get("remove") is None:
-        return None
-    known = {str(e.get("opportunity_id")) for e in data.funding or [] if isinstance(e, dict)}
-    ids, bad = _funding_ids(raw["remove"], known)
-    if bad:
-        logger.warning("revise funding patch: %d id(s) named no line of the edition — ignored", bad)
-        note_anomaly("revise", f"{bad} funding line id{'' if bad == 1 else 's'} the editor "
-                               "gave named no line of the edition, so nothing was removed "
-                               f"for {'it' if bad == 1 else 'them'}")
-    return {"remove": ids} if ids else None
+    refused: list[str] = []
+    extra = sorted(k for k in raw if k not in _FUNDING_PATCH_KEYS)
+    if extra:
+        refused.append(f"{len(extra)} key(s) outside remove, read and edit")
+    out: dict = {}
+    if raw.get("remove") is not None:
+        known = {str(e.get("opportunity_id")) for e in data.funding or []
+                 if isinstance(e, dict)}
+        ids, bad = _funding_ids(raw["remove"], known)
+        if bad:
+            refused.append(f"{bad} id(s) to remove that named no line of the edition")
+        if ids:
+            out["remove"] = ids
+    if raw.get("read") is not None:
+        urls: list[str] = []
+        entries = raw["read"] if isinstance(raw["read"], list) else []
+        if not isinstance(raw["read"], list):
+            refused.append("a read that is not a list")
+        for v in entries:
+            url = _unfenced(v) if isinstance(v, str) else ""
+            if not (_is_http_url(url) and funding.is_lead_url(url)):
+                refused.append("a page to read that is not a web address")
+            elif url not in urls:
+                urls.append(url)
+        if len(urls) > FUNDING_EDITOR_READS_MAX:
+            refused.append(f"{len(urls) - FUNDING_EDITOR_READS_MAX} page(s) to read over "
+                           f"the limit of {FUNDING_EDITOR_READS_MAX}")
+            urls = urls[:FUNDING_EDITOR_READS_MAX]
+        if urls:
+            out["read"] = urls
+    if raw.get("edit") is not None:
+        edits: list[dict] = []
+        entries = raw["edit"] if isinstance(raw["edit"], list) else []
+        if not isinstance(raw["edit"], list):
+            refused.append("an edit that is not a list")
+        bad: dict[str, list[int]] = {}
+        for n, d in enumerate(entries, 1):
+            entry, why = _funding_edit(d)
+            if not why and _edit_target(entry) in {_edit_target(e) for e in edits}:
+                why = "a second change to the same opportunity"
+            elif not why and len(edits) >= FUNDING_EDITOR_EDITS_MAX:
+                why = f"over the limit of {FUNDING_EDITOR_EDITS_MAX}"
+            if why:
+                bad.setdefault(why, []).append(n)
+            else:
+                edits.append(entry)
+        for why, ns in bad.items():
+            shown = ", ".join(map(str, ns[:10])) + (f" and {len(ns) - 10} more"
+                                                    if len(ns) > 10 else "")
+            refused.append(f"change{'s' if len(ns) > 1 else ''} {shown} ({why})")
+        if edits:
+            out["edit"] = edits
+    for why in refused:
+        logger.warning("revise funding patch: refused %s", why)
+        note_anomaly("funding", f"the revise editor's funding patch: refused {why}; "
+                                "nothing was done for it")
+    return out or None
+
+
+def _edit_target(entry: dict) -> str:
+    return entry["id"] if "id" in entry else funding.url_key(entry["url"])
+
+
+def _funding_edit(d) -> tuple[dict | None, str | None]:
+    """One ``edit`` entry → ``({"id": <uuid str>} or {"url": <its page>},
+    field: text, ...}, None)`` or ``(None, why)``: an object naming the
+    opportunity by exactly one of ``id`` (a UUID) and ``url`` (its own page,
+    an http(s) address), with at least one of ``funding.EDITABLE``, each
+    passing ``funding.editor_text``, and no other key."""
+    if not isinstance(d, dict):
+        return None, "not an object"
+    extra = [k for k in d if k not in ("id", "url") and k not in funding.EDITABLE]
+    if extra:
+        return None, f"{len(extra)} key(s) it may not change"
+    if ("id" in d) == ("url" in d):
+        return None, "it must name the opportunity by its id or by its page, not both"
+    if "id" in d:
+        try:
+            entry: dict = {"id": str(uuid.UUID(_unfenced(d.get("id"))))}
+        except ValueError:
+            return None, "its id is not an opportunity id"
+    else:
+        url = _unfenced(d.get("url"))
+        if not (_is_http_url(url) and funding.is_lead_url(url)):
+            return None, "its page is not a web address"
+        entry = {"url": url}
+    for key in funding.EDITABLE:
+        if key not in d:
+            continue
+        text, why = funding.editor_text(key, d[key])
+        if why:
+            return None, why
+        entry[key] = text
+    if len(entry) == 1:
+        return None, "nothing to change"
+    return entry, None
 
 
 def _parse_already_covered(raw, candidates) -> list[str]:
@@ -6709,7 +6853,8 @@ class ClaudeProvider(LLMProvider):
 
     def _parse_assembled_items(self, parsed: dict, candidates,
                                stats: dict | None = None,
-                               quick_candidates=None) -> list[AssembledItem]:
+                               quick_candidates=None,
+                               near_cut=None) -> list[AssembledItem]:
         """items[] from the assembly JSON → validated AssembledItems.
 
         Pool references are kept only for known candidate ids — the news pool
@@ -6717,7 +6862,9 @@ class ClaudeProvider(LLMProvider):
         a flagged candidate which turns out to be a real story may run in
         "items", but a below-threshold flagged item sits only in the quick
         pool, so until the #635 review that promise ended in an "unknown item
-        id" drop (a lost story + an ops note). When the
+        id" drop (a lost story + an ops note). A title from the JUST UNDER
+        THE CUT list (``near_cut``) is known too, a story only: it is placed
+        like a pool row and is not one of the editor's additions. When the
         editor's web check is on, an ``item_id: null`` entry is an editor-found
         story — accepted only with a real http(s) URL the model supplied (the
         revise invariant: never an unsourced item), not duplicating another
@@ -6740,7 +6887,7 @@ class ClaudeProvider(LLMProvider):
         two items had been kept — the editor's order is the subject's order,
         so that is the one case the subject may now name a missing story).
         """
-        pools = [*candidates, *(quick_candidates or [])]
+        pools = [*candidates, *(quick_candidates or []), *(near_cut or [])]
         valid_ids = {c.item_id for c in pools}
         # News candidates first: a url shared by both pools (the advisory
         # routing puts an above-threshold flagged item in both) resolves to
@@ -6832,7 +6979,7 @@ class ClaudeProvider(LLMProvider):
                        quick_take_candidates=None, recent_quick_take_urls=None,
                        recent_quick_take_authors=None,
                        editorial_memo=None, yesterday_context=None,
-                       toolkit=None) -> AssembleResult:
+                       toolkit=None, near_cut_candidates=None) -> AssembleResult:
         # Keep the requested count inside the configured envelope so the prompt's
         # "between {min} and {max}" and "about {target}" can never contradict.
         target = min(config.ISSUE_MAX_ITEMS, max(config.ISSUE_MIN_ITEMS, target))
@@ -6853,12 +7000,18 @@ class ClaudeProvider(LLMProvider):
              "seen": c.seen}
             for c in (quick_take_candidates or [])
         ]
+        near_cut_payload = [
+            {"item_id": c.item_id, "title": c.title, "url": c.url,
+             "source_name": c.source_name, "relevance_score": c.relevance_score}
+            for c in (near_cut_candidates or [])
+        ]
         user = prompts.format_assembly_user_prompt(
             payload, recent, target, trend_context,
             quick_take_candidates=quick_payload,
             recent_quick_take_urls=recent_quick_take_urls,
             recent_quick_take_authors=recent_quick_take_authors,
             editorial_memo=editorial_memo, yesterday_context=yesterday_context,
+            near_cut_candidates=near_cut_payload,
         )
         # Deeper reasoning for the day's one editorial call (model-gated).
         effort = _effort_config(self.assembly_model, config.ASSEMBLY_EFFORT)
@@ -6891,11 +7044,14 @@ class ClaudeProvider(LLMProvider):
                 tools += client_tools
                 system += tools_addendum
                 # The parsers' own id rule (``_parse_assembled_items``): the
-                # two pools' ids, and a pool row's id by its URL.
-                pools = [*candidates, *(quick_take_candidates or [])]
+                # two pools' ids and the titles just under the bar, and a
+                # row's id by its URL.
+                pools = [*candidates, *(quick_take_candidates or []),
+                         *(near_cut_candidates or [])]
                 id_check = _IdCheck(
                     _ASSEMBLY_ID_SPECS, {c.item_id for c in pools},
-                    {c.url: c.item_id for c in reversed(pools) if c.url})
+                    {c.url: c.item_id for c in reversed(pools) if c.url},
+                    story_only={c.item_id for c in near_cut_candidates or []})
                 resp = await self._run_tool_loop(
                     model=self.assembly_model,
                     system=[{"type": "text", "text": system, "cache_control": _CACHE_CONTROL}],
@@ -6925,7 +7081,8 @@ class ClaudeProvider(LLMProvider):
                 raise ValueError(f"assembly response was not a JSON object{diag}")
             stats: dict = {}
             items = self._parse_assembled_items(
-                parsed, candidates, stats=stats, quick_candidates=quick_take_candidates)
+                parsed, candidates, stats=stats, quick_candidates=quick_take_candidates,
+                near_cut=near_cut_candidates)
             # Enforce the stated hard cap even if an over-eager model returns more
             # than {max} items — the prompt advertises MAX as a ceiling.
             if len(items) > config.ISSUE_MAX_ITEMS:
@@ -7893,9 +8050,15 @@ class ClaudeProvider(LLMProvider):
         """Read the maintainer's correction request for a SENT edition.
 
         ONE synchronous call on the editorial tier (the revise model, at its
-        own ``CORRECTION_EFFORT``), with NO tools: the edition as published and the
-        request are the whole input, and the maintainer's stated fact is the
-        source. Never batched (they are waiting on it) and never the full
+        own ``CORRECTION_EFFORT``). The edition as published and the request
+        are the input, and the maintainer's stated fact is the source; the
+        call carries the server-side web search and fetch, a few uses each
+        (``CORRECTION_WEB_SEARCH_MAX_USES`` / ``CORRECTION_WEB_FETCH_MAX_USES``,
+        0 = that tool off), so the editor can check what the request leaves
+        open, and only those: a server tool runs inside the call, so there is
+        no client loop to bound, and what it reads can only reword or remove,
+        since the parser refuses an added piece or a link the edition or the
+        request did not carry. Never batched (they are waiting on it) and never the full
         ``revise``: that call replaces the item list, moves rows between
         pools and web-searches for additions, none of which may happen to an
         edition already in every inbox. The reply is a patch list, validated
@@ -7923,6 +8086,9 @@ class ClaudeProvider(LLMProvider):
             earlier=data.earlier, funding=data.funding,
         )}]
         extra = _effort_config(model, config.CORRECTION_EFFORT)
+        tools = _correction_tools(model)
+        if tools:
+            extra["tools"] = tools
         state: dict = {}
         resp = await self._create_checked(
             model=model, system=system, messages=messages, loop_state=state, **extra)
@@ -7935,6 +8101,13 @@ class ClaudeProvider(LLMProvider):
             logger.warning(
                 "correction answer has %d over-length passage(s); asking the model"
                 " to tighten them:\n%s", len(complaints), "\n".join(complaints))
+            # The tool loop's own continuation: no more searching (the pass
+            # has a deadline), and the live container threaded, since the
+            # 20260209 search runs code execution and a container-less replay
+            # of its tool uses is a 400.
+            tighten = {**extra, "tool_choice": {"type": "none"}} if tools else dict(extra)
+            if state.get("container_id"):
+                tighten["container"] = state["container_id"]
             try:
                 again = await self._create_checked(
                     model=state.get("model") or model, system=system,
@@ -7943,7 +8116,7 @@ class ClaudeProvider(LLMProvider):
                         {"role": "user", "content": _LENGTH_REWRITE_PROMPT.format(
                             lines="\n".join(complaints))},
                     ],
-                    loop_state=state, **extra,
+                    loop_state=state, **tighten,
                 )
                 rewritten = None if _cut_off(again) else _extract_json(
                     _joined_text(again), want=dict)
@@ -8312,8 +8485,9 @@ class StubProvider(LLMProvider):
                        quick_take_candidates=None, recent_quick_take_urls=None,
                        recent_quick_take_authors=None,
                        editorial_memo=None, yesterday_context=None,
-                       toolkit=None) -> AssembleResult:
-        # trend_context / editorial_memo / yesterday_context / toolkit are unused: the
+                       toolkit=None, near_cut_candidates=None) -> AssembleResult:
+        # trend_context / editorial_memo / yesterday_context / toolkit /
+        # near_cut_candidates are unused: the
         # deterministic fallback can't write grounded trend clauses or apply
         # editorial judgement, and inventing them is exactly what the grounding
         # rules forbid. (The quick-take params below ARE used.)

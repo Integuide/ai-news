@@ -24,7 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from ai_news import config
+from ai_news import config, funding
 from ai_news.audio.feed import LISTEN_PATH
 from ai_news.models import Issue, Item, Subscriber, SubscriberList, SubscriberStatus
 from ai_news.monitoring import delivery_failed
@@ -1137,7 +1137,7 @@ def funding_entries(entries) -> list[dict]:
         if not (isinstance(name, str) and isinstance(url, str)):
             continue
         url = url.strip()
-        if not url or any(c.isspace() or not c.isprintable() for c in url):
+        if not funding.printable_url(url):  # the rule is_lead_url reads by too
             continue
         line = dict(e, name=name, url=url, rolling=e.get("rolling") is True)
         for key in _FUNDING_TEXT_FIELDS:
@@ -2410,8 +2410,6 @@ async def send_issue(
         if issue.funding:
             try:
                 async with session.begin_nested():
-                    from ai_news import funding
-
                     await funding.mark_listed(session, issue)
             except Exception:
                 logger.exception(

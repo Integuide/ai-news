@@ -31,7 +31,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from ai_news import config
+from ai_news import config, funding
 from ai_news.anomalies import (
     drain_anomalies,
     is_degraded,
@@ -789,9 +789,10 @@ def _render_funding_check_section(issue: Issue) -> str:
     the deadline is the model's reading, narrowed by a closing-word rule
     (``funding.deadline_sentence``), and the costly mistake is a wrong
     deadline in an email, so the reviewer sees the sentence it came from. A
-    line cannot be edited, only removed by reply (revise's ``funding``
-    patch); what a removal reaches is
-    ``funding.remove_lines``'s (docs/funding.md). The numbers here are the
+    reply may remove a line, have its words reworded, or have a page read
+    again or a new one read (revise's ``funding`` patch); what a removal
+    reaches is ``funding.remove_lines``'s, and a date or a fact changes only
+    through a read (docs/funding.md, "The editor's changes"). The numbers here are the
     ones the editor's prompt and the revise ack use
     (``prompts.funding_editor_lines``)."""
     numbered = funding_numbered(_issue_funding(issue))
@@ -802,11 +803,14 @@ def _render_funding_check_section(issue: Issue) -> str:
         "FUNDING AND FELLOWSHIPS CHECK (reviewer-only — ids and sources for the",
         "lines above)",
         "Each date, size, length and place was found on the linked page, in the",
-        "sentence shown. A line can't be edited, only removed: reply to remove it",
-        "(by its number, name or id). Removing a line takes it out of this edition",
-        "and any other unsent one, off /grants, and the opportunity is never listed",
-        "again; an edition already sent keeps its line unless you send a",
-        "Correction: on that edition.",
+        "sentence shown. Reply to remove a line (by its number, name or id):",
+        "removing it takes it out of this edition and any other unsent one, off",
+        "/grants, and the opportunity is never listed again; an edition already",
+        "sent keeps its line unless you send a Correction: on that edition. Or",
+        "ask for a line's name or note to be reworded, for its page to be read",
+        "again (a date that moved), or for another opportunity's page to be read",
+        "and listed: the editor writes the words, and our code reads the date and",
+        "the facts from the page.",
         "",
     ]
     for i, e in numbered:
@@ -2462,8 +2466,9 @@ async def apply_feedback(
             # The release register as it stands, so a reply can add, drop, or
             # correct a line ("add Model X to the releases", "the cost is wrong").
             releases=issue.releases if isinstance(issue.releases, list) else None,
-            # The funding lines with their ids, so a reply can remove one ("the
-            # date on the second funding line is wrong"): remove-only.
+            # The funding lines with their ids, so a reply can remove one,
+            # reword one, or have its page read again ("the date on the second
+            # funding line is wrong").
             funding=_issue_funding(issue) or None,
             # The vibes column as written, so the editor can rewrite it when
             # its own edits (a lead swap, a dropped story) make it stale — the
@@ -2919,17 +2924,35 @@ async def apply_feedback(
                     "keeping the previous %d", len(previous),
                 )
                 issue.releases = previous
-    # Funding and Fellowships patch, remove-only (docs/funding.md): the named
-    # lines leave this edition and every other unsent one, and their rows are
-    # dismissed for good, in this revise's own commit. The note the ack shows
-    # beside the editor's account is ours: numbers, ids and the dates of sent
-    # editions that still list a line (corrections.remove_funding_lines, the
-    # step a correction takes too).
+    # Funding and Fellowships patch (docs/funding.md, "The editor's changes"),
+    # in this revise's own commit, each part filing the note the ack shows
+    # beside the editor's account (ours: numbers, ids, outcomes and dates).
+    # Removals first: the named lines leave this edition and every other
+    # unsent one, and their rows are dismissed for good
+    # (corrections.remove_funding_lines, the step a correction takes too).
+    # Then the pages to read, through the daily step's own read, so a line's
+    # date, facts and link still come only from its page; what the reads
+    # leave decides this edition's lines. Then the rewordings of a row's
+    # name, funder, kind or note, which /grants and this edition's line show.
     if result.funding is not None:
         from ai_news.pipeline import corrections
+        from ai_news.pipeline import funding as funding_step
 
-        await corrections.remove_funding_lines(
-            session, issue, result.funding.get("remove"), who="revise")
+        if result.funding.get("remove"):
+            await corrections.remove_funding_lines(
+                session, issue, result.funding["remove"], who="revise")
+        if not config.FUNDING_ENABLED and (result.funding.get("read")
+                                           or result.funding.get("edit")):
+            # The section's switch (AI_FUNDING_ENABLED) is off: no page is
+            # read and no row changes, whoever asks.
+            note_anomaly("funding", "the revise editor's funding reads and rewordings were "
+                                    "not made: Funding and Fellowships is switched off")
+        elif result.funding.get("read") or result.funding.get("edit"):
+            if result.funding.get("read"):
+                await funding_step.read_for_editor(
+                    session, provider, issue, result.funding["read"])
+            if result.funding.get("edit"):
+                await funding.edit_rows(session, issue, result.funding["edit"])
     # Vibes patch (same tri-state): None preserves the column (text AND links)
     # verbatim; {"drop": True} removes it (None, matching the vibes stage's
     # own empty→None normalisation); {"text": ..., "spans": ...} replaces both

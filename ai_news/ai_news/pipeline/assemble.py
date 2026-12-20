@@ -1610,6 +1610,45 @@ async def reclaim_stale_issues(
     await session.flush()
 
 
+async def near_cut_items(session: AsyncSession, window_start: datetime) -> list[Item]:
+    """The items the scorer rated just under the candidate bar, for the
+    assembly editor's JUST UNDER THE CUT list: scored ``NEAR_CUT_MIN_SCORE``
+    up to ``RELEVANCE_THRESHOLD`` - 1 inside the candidate window, in no
+    edition, not Quick-Take-flagged (those are in the card pool already),
+    highest score first, at most ``NEAR_CUT_MAX``. A post a recent SENT
+    edition already ran as a card or an entry is left out, as it is from the
+    pools (``exclude_sent_snapshots``).
+
+    Below the bar the scorer DROPs an item (``score.py``), and a story freed
+    from an unsent edition goes back to SCORED, so both statuses are read; an
+    aged-out row carries score 0 and a retired one keeps its score of the bar
+    or more, so neither is in the band. The editor may run one as a story by
+    its id (``assemble_issue``'s placement map); nothing else reads the list,
+    and nothing here changes a row."""
+    if config.NEAR_CUT_MAX <= 0 or config.NEAR_CUT_MIN_SCORE >= config.RELEVANCE_THRESHOLD:
+        return []
+    rows = (
+        await session.execute(
+            select(Item)
+            .where(
+                Item.status.in_([ItemStatus.SCORED, ItemStatus.DROPPED]),
+                Item.issue_id.is_(None),
+                Item.fetched_at >= window_start,
+                Item.quick_take.is_not(True),
+                Item.relevance_score >= config.NEAR_CUT_MIN_SCORE,
+                Item.relevance_score < config.RELEVANCE_THRESHOLD,
+            )
+            .options(selectinload(Item.source))
+            .order_by(Item.relevance_score.desc(), Item.fetched_at.desc())
+            .limit(config.NEAR_CUT_MAX * 2)
+        )
+    ).scalars().all()
+    rows = exclude_sent_snapshots(
+        rows, *await sent_snapshot_keys(session, config.QUICK_TAKES_DEDUP_LOOKBACK)
+    )
+    return rows[: config.NEAR_CUT_MAX]
+
+
 async def assemble_issue(
     session: AsyncSession,
     provider: LLMProvider | None = None,
@@ -1677,6 +1716,8 @@ async def assemble_issue(
         if (it.relevance_score or 0) >= config.RELEVANCE_THRESHOLD
     ]
     quick_items = [it for it in eligible if it.quick_take]
+    # Titles the scorer put just under the bar: the editor may run one.
+    near_items = await near_cut_items(session, window_start) if candidate_items else []
 
     issue = Issue(run_date=run_date, status=IssueStatus.DRAFT)
     session.add(issue)
@@ -1745,6 +1786,14 @@ async def assemble_issue(
             seen=seen_payload(seen_index, it.url),
         )
         for it in quick_items
+    ]
+    near_cut_candidates = [
+        AssembleCandidate(
+            item_id=str(it.id), title=it.title, url=it.url, summary="",
+            source_name=it.effective_source_name,
+            relevance_score=it.relevance_score or 0,
+        )
+        for it in near_items
     ]
     recent = await _recent_issue_items(session, config.DEDUP_LOOKBACK_ISSUES)
     recent_quick_urls = await _recent_quick_take_urls(
@@ -1817,7 +1866,7 @@ async def assemble_issue(
         recent_quick_take_urls=recent_quick_urls,
         recent_quick_take_authors=recent_quick_authors,
         editorial_memo=editorial_memo, yesterday_context=yesterday_context,
-        toolkit=toolkit,
+        toolkit=toolkit, near_cut_candidates=near_cut_candidates,
     )
     log_picture_views(toolkit.pictures, "Assembly")
 
@@ -1827,6 +1876,9 @@ async def assemble_issue(
     # (the "routing hint, not a wall" rule) must resolve here, or the parser's
     # acceptance of its id is undone one step later (the #635 review).
     by_id = {str(it.id): it for it in (*candidate_items, *quick_items)}
+    # A story may also be one of the titles just under the bar; every other
+    # section, and the retirement below, read the two pools alone.
+    story_by_id = {**{str(it.id): it for it in near_items}, **by_id}
     placed: set[str] = set()
     placed_urls: set[str] = set()
     # Snapshot of the assembled draft, captured here BEFORE the revise pass can
@@ -1841,11 +1893,23 @@ async def assemble_issue(
     lead_dropped = result.lead_dropped
     for chosen in result.items:
         if chosen.item_id is not None:
-            item = by_id.get(chosen.item_id)
+            item = story_by_id.get(chosen.item_id)
             if item is None:
                 logger.warning("Assembly: editor chose unknown item id %s — skipped",
                                chosen.item_id)
                 note_anomaly("assembly", "editor-listed story dropped: id not in pool")
+            elif (not chosen.blurb and chosen.item_id not in by_id
+                  and chosen.item_id not in placed):
+                # A pool row with no blurb falls back to its scorer reason, which
+                # argued for it; a title from just under the cut has a reason
+                # that argued against it, so it never stands in for a blurb. A
+                # second listing of a placed story is left to the dedupe below,
+                # which skips it without calling the story lost.
+                logger.warning("Assembly: a story from just under the cut came with "
+                               "no blurb (%s) — skipped", item.url)
+                note_anomaly("assembly", "editor-listed story dropped: a title from just "
+                                         "under the cut came with no blurb")
+                item = None
             elif chosen.title and needs_headline(item):
                 # A reply link whose page couldn't be read, left in the pool
                 # for today, or a post (which has no headline, only its

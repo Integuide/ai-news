@@ -199,7 +199,10 @@ async def remove_funding_lines(
     if removed:
         logger.info("%s: %d funding line(s) removed and dismissed: %s", who, len(removed),
                     ", ".join(str(e.get("opportunity_id")) for e in removed))
-        note_anomaly(who, funding_removal_note(removed, numbers, still_sent, who=who))
+        # A revise's removal is filed under "funding", not "revise": the ack
+        # reads any "revise" note as a story lost from the reply, and says so.
+        note_anomaly("funding" if who == "revise" else who,
+                     funding_removal_note(removed, numbers, still_sent, who=who))
     return removed
 
 

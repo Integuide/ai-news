@@ -580,7 +580,7 @@ def test_the_email_and_the_edition_body_escape_funding_lines_and_gate_hrefs():
 def test_an_undated_line_ends_at_its_note_on_every_reader_surface():
     """The maintainer, 2026-12-11: "lets drop all the 'See page for...' --
     people know if we don't say it they'll need to go to the page already!"
-    A line is a removal-only snapshot, so the revise editor could not do it.
+    A line was then a removal-only snapshot, so the revise editor could not do it.
     An undated, non-rolling line now ends at its note (or at its name when it
     has none); a dated or rolling line is as it was, and the reviewer's check
     block and the editor's prompt still say that no date was found."""
@@ -869,7 +869,7 @@ async def test_the_preview_shows_ids_and_sentences_and_the_email_does_not(sessio
         assert QUOTE not in reader and "page says" not in reader and "CHECK" not in reader
 
 
-# --- revise: remove only ------------------------------------------------------------------
+# --- revise: removing a line --------------------------------------------------------------
 
 
 class _FundingPatch(StubProvider):
@@ -1092,7 +1092,7 @@ def test_the_revise_parser_is_tri_state_and_never_guesses_an_id():
                  {"remove": [7, None, {"id": known}]}):
         assert _parse_revise_funding(junk, data) is None, junk
         (note,) = drain_anomalies()
-        assert note["stage"] == "revise" and "named no line of the edition" in note["message"]
+        assert note["stage"] == "funding" and "named no line of the edition" in note["message"]
     assert _parse_revise_funding({"remove": [other, known]}, data) == {"remove": [known]}
     assert len(drain_anomalies()) == 1
     assert _parse_revise_funding({"remove": [known]}, _revise_data()) is None
@@ -1125,9 +1125,10 @@ def test_the_revise_prompt_shows_each_line_fenced_with_its_id():
     for third_party in (HOSTILE_NAME, "https://f.example/x", QUOTE):
         assert f"{prompts._FENCE_OPEN}{third_party}{prompts._FENCE_CLOSE}" in block
     system = " ".join(prompts.REVISE_SYSTEM_PROMPT.split())
-    assert '"funding": {"remove":' in system
-    assert "cannot be added, reworded, re-dated or re-linked" in system
-    assert "a funding line cannot be edited, only removed" in system
+    assert '"funding": {"remove":' in system and '"read":' in system and '"edit":' in system
+    # A date comes only from our read of the page, never from the editor.
+    assert 'never type a date into the "funding" field' in system
+    assert "cannot be edited, only removed" not in system
 
 
 # --- corrections: remove only, with the dated note ------------------------------------------

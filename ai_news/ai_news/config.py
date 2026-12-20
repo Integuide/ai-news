@@ -549,6 +549,13 @@ REVISE_EFFORT = _effort_env("AI_REVISE_EFFORT", "xhigh")
 CHECKIN_EFFORT = _effort_env("AI_CHECKIN_EFFORT")
 VIBES_EFFORT = _effort_env("AI_VIBES_EFFORT")
 CORRECTION_EFFORT = _effort_env("AI_CORRECTION_EFFORT")
+# The correction call's read-only web tools (server-side search and fetch, a
+# few of each), so the editor applying a "Correction:" can check what the
+# request leaves open instead of only removing it. Small on purpose: the whole
+# corrections pass must end inside corrections.PASS_BUDGET_S, and a call cut
+# off there spends one of the request's two attempts. 0 turns that tool off.
+CORRECTION_WEB_SEARCH_MAX_USES = max(0, int(os.getenv("AI_CORRECTION_WEB_SEARCH_MAX_USES", "3")))
+CORRECTION_WEB_FETCH_MAX_USES = max(0, int(os.getenv("AI_CORRECTION_WEB_FETCH_MAX_USES", "3")))
 # How often to poll a submitted batch, and the max wait before falling back to
 # synchronous calls (batches usually finish in minutes; the SLA is 24h).
 BATCH_POLL_INTERVAL_S = int(os.getenv("AI_BATCH_POLL_INTERVAL", "30"))
@@ -809,7 +816,8 @@ PASSED_OVER_MAX = max(0, int(os.getenv("AI_PASSED_OVER_MAX", "20")))
 # --- Funding and Fellowships (docs/funding.md) --------------------------------
 # Opportunities a reader can apply to, listed once when first read and once
 # before they close; /grants lists every one an edition published. A date is
-# printed only when our own code found it written out (day, month, year) in a
+# printed only when our own code found it written out (day, month, year, or
+# the end of a named month or year) in a
 # sentence of the opportunity's own page as our fetch received it
 # (funding.deadline_sentence).
 #
@@ -1187,6 +1195,16 @@ ISSUE_MAX_ITEMS = max(ISSUE_MIN_ITEMS, ISSUE_MAX_ITEMS)
 ISSUE_TARGET_ITEMS = min(ISSUE_MAX_ITEMS, max(ISSUE_MIN_ITEMS, ISSUE_TARGET_ITEMS))
 # Minimum relevance score (0-100) for an item to be eligible for the shortlist.
 RELEVANCE_THRESHOLD = int(os.getenv("RELEVANCE_THRESHOLD", "40"))
+# The assembly editor also sees, by title and link only, the items the scorer
+# rated just under that bar (NEAR_CUT_MIN_SCORE up to RELEVANCE_THRESHOLD - 1)
+# in the candidate window, at most NEAR_CUT_MAX of them, highest first, and may
+# run one as a story by its id (assemble.near_cut_items). The scorer is a
+# cheaper model reading a headline and a summary, so the bar decided what the
+# editor ever saw; about 30 items a day fall in this band (the raw feed,
+# 2026-12-20), so the list is a few thousand cached prompt tokens, about
+# $2.50 a month on the editorial tier. NEAR_CUT_MAX=0 turns it off.
+NEAR_CUT_MIN_SCORE = int(os.getenv("AI_NEAR_CUT_MIN_SCORE", "25"))
+NEAR_CUT_MAX = max(0, int(os.getenv("AI_NEAR_CUT_MAX", "60")))
 # How long (from fetched_at) a scored item stays a candidate — ONE standard for
 # every pool: assembly's news candidates, the reviewer's REJECTED STORIES
 # appendix, the Quick-Take pool, maintainer picks, and the

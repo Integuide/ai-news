@@ -768,11 +768,13 @@ def test_assembly_system_prompt_names_every_block_the_user_prompt_can_carry():
         quick_take_candidates=[{"item_id": "q", "title": "q", "url": "https://q",
                                 "summary": "s", "source_name": "x"}],
         editorial_memo="- memo", yesterday_context="PREVIOUS EDITION (2026-01-01) — x",
+        near_cut_candidates=[{"item_id": "n", "title": "n", "url": "https://n",
+                              "source_name": "x", "relevance_score": 30}],
     )
     intro = prompts.ASSEMBLY_SYSTEM_PROMPT.split("Your job:")[0]
     for header in ("CANDIDATES", "RECENT ISSUES", "TREND CONTEXT",
                    "STANDING EDITORIAL NOTES", "PREVIOUS EDITION",
-                   "QUICK-TAKE CANDIDATES"):
+                   "QUICK-TAKE CANDIDATES", "JUST UNDER THE CUT"):
         assert header in user, header
         assert header in intro, f"system intro does not announce {header}"
     # The dropped-in-review block rides the previous-edition slot.

@@ -693,3 +693,16 @@ def test_release_cost_outside_the_three_slot_form_passes_through():
     assert release_cost_text("$3 / $15 per MTok") == "$3 / $15 per MTok"
     assert release_cost_text("Free") == "Free"
     assert release_cost_text("") == ""
+
+
+def test_the_revise_prompt_says_how_a_past_release_line_changes():
+    # 2026-12-19: the editor may act on what it reads, but a past edition's
+    # line stays as sent; the prompt says the route rather than leaving the
+    # editor to find the refusal.
+    from ai_news.llm import prompts
+
+    text = " ".join(prompts.REVISE_SYSTEM_PROMPT.split())
+    assert "or when something you read today shows one of today's lines is wrong" in text
+    assert ("/releases shows each past edition's lines as that edition sent them, so a "
+            "past line changes only through a \"Correction:\" the reviewer sends on that "
+            "edition") in text

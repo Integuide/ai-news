@@ -693,17 +693,20 @@ class _OutOfTime(Exception):
 class _Run:
     """One run's budgets and the provider: fetch, read, record."""
 
-    def __init__(self, session, provider, now: datetime, run_date: date):
+    def __init__(self, session, provider, now: datetime, run_date: date,
+                 budget_s: float | None = None):
         self.session, self.provider = session, provider
         self.now, self.run_date = now, run_date
         self.today = funding.today_anywhere(now)
         self.result = StepResult()
         self.started = time.monotonic()
+        # Read at the call, so the step's budget is the module's as it stands.
+        self.budget_s = STEP_TIME_BUDGET_S if budget_s is None else budget_s
         self.answers: list = []
 
     # budgets
     def left(self) -> float:
-        return STEP_TIME_BUDGET_S - (time.monotonic() - self.started)
+        return self.budget_s - (time.monotonic() - self.started)
 
     def _has_time(self) -> bool:
         if self.left() > 0:
@@ -869,18 +872,19 @@ async def _guarded(run: _Run, what: str, work, stamp=None) -> bool:
     return True
 
 
-async def _recheck_row(run: _Run, row_id, kind: str, notes: list[str]) -> None:
-    """One recheck: a full read of the row's own page."""
+async def _recheck_row(run: _Run, row_id, kind: str, notes: list[str]) -> str | None:
+    """One recheck: a full read of the row's own page. Returns what came of
+    it, as tallied (None when the row is gone)."""
     row = await run.session.get(FundingOpportunity, row_id)
     if row is None:
-        return
+        return None
     last_look = kind == "last_look"
     got = await run.fetch(row.url)
     if got is None:
         await funding.record_read(run.session, None, url=row.url, now=run.now, row=row,
                                   last_look=last_look, notes=notes)
         run.result.tally("unreadable")
-        return
+        return "unreadable"
     raw, final = got
     if funding.url_key(final) != row.url_key:
         others = [r for r in await funding._rows_for_keys(run.session, {funding.url_key(final)})
@@ -892,22 +896,23 @@ async def _recheck_row(run: _Run, row_id, kind: str, notes: list[str]) -> None:
             await funding.record_read(run.session, None, url=row.url, now=run.now, row=row,
                                       last_look=last_look, notes=notes)
             run.result.tally("moved_to_another_row")
-            return
+            return "moved_to_another_row"
     kind_of, read, page = await run.model_read(raw, final)
     if kind_of == "short":
         await funding.record_read(run.session, None, url=row.url, now=run.now, row=row,
                                   last_look=last_look, notes=notes)
         run.result.tally("too_short")
-        return
+        return "too_short"
     if read is None:
         funding.attempted(row, run.now)
         run.result.tally("model_failed")
-        return
+        return "model_failed"
     rec = await funding.record_read(run.session, read, url=row.url, final_url=final,
                                     page=page, now=run.now, row=row,
                                     last_look=last_look, notes=notes)
     run.result.tally(f"last_look_{rec.outcome}" if last_look else rec.outcome)
     run.result.facts_filled += int(rec.facts_filled)
+    return rec.outcome
 
 
 async def _stamp_row(run: _Run, row_id) -> None:
@@ -1110,6 +1115,218 @@ async def run_funding_step(
         run.result.outcomes,
     )
     return run.result
+
+
+# --- The revise editor's reads (docs/funding.md, "The editor's changes") ------------
+#
+# The revise editor names pages to read now: a new opportunity the reviewer
+# asked for, or one we hold whose page says something our row doesn't yet
+# (a date, a closing). Each is read exactly as the daily step reads a page,
+# through the same fetch, model call and grammar, so a line's date, size,
+# length, place and link still come only from our own read of its own page.
+# What the reads leave in the table then decides, by ``funding.listing_why``,
+# whether this edition lists the opportunity.
+
+# Pages one revise may read, the pages a read pointed at included, and how
+# long all of them may take: the send waits on them.
+EDITOR_PAGES_MAX = 3
+EDITOR_TIME_BUDGET_S = 3 * 60
+
+
+def _held_at(rows, today: date, now: datetime):
+    """The row a page read now belongs to, among ``rows`` (none dismissed):
+    the open one, else one whose last look is due (``funding.last_look_due``:
+    closed by its date alone, its page not read since), whose read is that
+    look: an extension re-opens it, as the daily step's would. Read as a
+    lead instead, its page would make a second row beside it, and its own
+    last look could then re-open it too. Once that look is spent, nothing
+    re-opens the row, and its page is a lead like any other. None: a lead."""
+    return (next((r for r in rows if funding.state(r, today) == "open"), None)
+            # The latest round first, as the daily step orders its last looks.
+            or max((r for r in rows if funding.last_look_due(r, now)),
+                   key=lambda r: r.deadline, default=None))
+
+
+async def _editor_page(run: _Run, url: str, queue: list[str], done: set[str],
+                       touched: dict, notes: list[str]) -> None:
+    """One page the editor named, or one such a page pointed at. A removed
+    row's page (or one it redirects to) is never read. The page of a row we
+    hold (``_held_at``, after any redirect) is that row's read: a recheck
+    when it is open, its last look when that look is due. Any other
+    page, a page of a row its own page closed included (a new round), is
+    read as a lead, whatever the seen-set says (the reviewer asked); so is a
+    held row's page whose last look found it open past an extension, once
+    that look is spent."""
+    key = funding.url_key(url)
+    rows = await funding._rows_for_keys(run.session, {key})
+    gone = next((r for r in rows if r.dismissed_at is not None), None)
+    if gone is not None:
+        touched[url] = ("dismissed", gone.id)
+        return
+    own, got = _held_at(rows, run.today, run.now), None
+    if own is None:
+        got = await run.fetch(url)
+        if got is not None and funding.url_key(got[1]) != key:
+            moved = await funding._rows_for_keys(run.session, {funding.url_key(got[1])})
+            gone = next((r for r in moved if r.dismissed_at is not None), None)
+            if gone is not None:
+                touched[url] = ("dismissed", gone.id)
+                return
+            own = _held_at(moved, run.today, run.now)
+    if own is not None:
+        last_look = funding.state(own, run.today) != "open"
+        outcome = await _recheck_row(run, own.id, "last_look" if last_look else "routine",
+                                     notes) or "unreadable"
+        if not (last_look and outcome == "open"
+                and funding.state(own, run.today) != "open"):
+            touched[url] = (outcome, own.id)
+            return
+        got = await run.fetch(url)
+    if got is None:
+        await funding.record_read(run.session, None, url=url, source="reviewer",
+                                  now=run.now, notes=notes)
+        touched[url] = ("unreadable", None)
+        return
+    raw, final = got
+    kind_of, read, page = await run.model_read(raw, final)
+    if read is None:
+        await funding.note_lead(run.session, url, source="reviewer",
+                                outcome="unreadable", now=run.now)
+        touched[url] = ("too_short" if kind_of == "short" else "model_failed", None)
+        return
+    rec = await funding.record_read(run.session, read, url=url, final_url=final,
+                                    page=page, source="reviewer", now=run.now, notes=notes)
+    # An open read that made no row named one we hold (same_as), which it
+    # leaves as it was.
+    outcome = "same_as" if rec.outcome == "open" and not rec.created else rec.outcome
+    touched[url] = (outcome, rec.row.id if rec.row is not None else None)
+    queue[0:0] = [u for u in rec.official_urls if funding.url_key(u) not in done]
+
+
+async def read_for_editor(
+    session: AsyncSession, provider, issue, urls, *, now: datetime | None = None,
+) -> None:
+    """The revise editor's ``read``: each of ``urls`` (http(s) addresses the
+    parser kept) read now, at most ``EDITOR_PAGES_MAX`` pages within
+    ``EDITOR_TIME_BUDGET_S``, each in its own SAVEPOINT as the daily step's
+    pages are. Then each opportunity a read left open goes into ``issue``'s
+    lines as ``funding.listing_why`` says (a first listing, or a reminder,
+    or no line when an edition already announced it); a line it already has
+    is rewritten from its row and keeps what it is, unless the row's new
+    date no longer allows it; and a line whose row a read closed leaves
+    this edition (the row is not dismissed). One note per page says what
+    came of it, by id and outcome only."""
+    now = now or datetime.now(timezone.utc)
+    if not parser_reads_like_a_browser():
+        note_anomaly("funding", "the revise editor's funding reads were not made: this "
+                     "Python's HTML parser fails the funding parser self-check, so no page "
+                     "is read")
+        return
+    run = _Run(session, provider, now, issue.run_date, budget_s=EDITOR_TIME_BUDGET_S)
+    queue = [u for u in urls if funding.is_lead_url(u)]
+    done: set[str] = set()
+    touched: dict[str, tuple[str, object]] = {}
+    pages = 0
+    while queue:
+        url = queue.pop(0)
+        key = funding.url_key(url)
+        if key in done:
+            continue
+        done.add(key)
+        if pages >= EDITOR_PAGES_MAX or not (run.can_read() and run.can_fetch()):
+            touched[url] = ("not_read", None)
+            continue
+        pages += 1
+        faults = run.result.faults
+        if not await _guarded(
+                run, "page the editor asked to read",
+                lambda notes, u=url: _editor_page(run, u, queue, done, touched, notes)):
+            touched[url] = ("not_read", None)
+        elif run.result.faults > faults:
+            touched[url] = ("fault", None)
+    for n, (url, (outcome, row_id)) in enumerate(touched.items(), 1):
+        row = await session.get(FundingOpportunity, row_id) if row_id is not None else None
+        logger.info("funding: the editor's read %d (%s): %s, opportunity %s",
+                    n, url, outcome, row_id)
+        note_anomaly("funding", _editor_note(n, outcome, row, issue, run))
+    await session.flush()
+
+
+def _editor_note(n: int, outcome: str, row, issue, run: _Run) -> str:
+    """Settle the line of the editor's ``n``-th page in ``issue`` and say
+    what came of it: ours only (an id, an outcome, dates)."""
+    what = f"the revise editor's funding read {n}"
+    if outcome == "not_read":
+        return (f"{what}: not read (over the {EDITOR_PAGES_MAX}-page limit, or out of "
+                "time); name it again in a later reply to have it read")
+    if row is None:
+        why = {"fault": "our code faulted on the page and undid its writes",
+               "unreadable": "the page could not be read, or its read was refused",
+               "too_short": "the page gave too little text to read",
+               "model_failed": "the read failed at the model call",
+               "not_opportunity": "the page read as no opportunity in scope",
+               "points_elsewhere": "the page points elsewhere, and nothing it points to "
+                                   "was read",
+               "unclear": "the page did not say whether it is open",
+               "closed": "the page reads as closed"}.get(outcome, "nothing came of the read")
+        return f"{what}: {why}, so nothing was listed or changed"
+    if outcome == "dismissed" or row.dismissed_at is not None:
+        return (f"{what}: the page is opportunity {row.id}'s, which was removed earlier "
+                "and is never listed again, so nothing was listed")
+    if funding.state(row, run.today) != "open":
+        taken = funding.take_line(issue, row.id)
+        said = ("its page reads as closed" if outcome == "closed" else
+                "its date has passed" if outcome == "open" else
+                f"its page gave no read our code could use ({outcome.replace('_', ' ')})")
+        return (f"{what}: opportunity {row.id} is closed: {said}"
+                + (", so its line left this edition" if taken else "")
+                + "; /grants lists it among the closed")
+    when = (f"closes {row.deadline.day} {row.deadline:%B %Y}" if row.deadline else
+            "rolling" if row.rolling else "no closing date our code could find")
+    if outcome == "open":
+        head = f"opportunity {row.id} read open ({when})"
+    elif outcome == "same_as":
+        head = (f"the page is about opportunity {row.id}, which we hold at its own page "
+                f"and which this read left as it was ({when})")
+    else:
+        # Nothing the read found changed the row, so nothing changes here.
+        return (f"{what}: opportunity {row.id}'s page gave no read our code could use "
+                f"({outcome.replace('_', ' ')}), so the row and any line of it stand as "
+                f"they were ({when})")
+    at = funding.line_index(issue, row.id)
+    if at is not None:
+        # A line here keeps what it is, and leaves only when the row's date
+        # no longer allows it: one closing before the edition's date, or a
+        # reminder whose date moved out of its three days (kept, the send
+        # would stamp it as the reminder, and the real one would be lost).
+        kept = issue.funding[at].get("why") or "new"
+        if row.deadline is not None and row.deadline < issue.run_date:
+            gone = "it now closes before this edition's date"
+        elif kept == "closing" and row.deadline is None:
+            gone = "its page now gives no closing date, and a reminder needs one"
+        elif kept == "closing" and not funding.in_window(row.deadline, issue.run_date):
+            gone = ("its new date is not in the three days before it closes, where its "
+                    "reminder runs")
+        else:
+            funding.put_line(issue, row, kept)
+            return f"{what}: {head}; its line in this edition shows the row as it now stands"
+        funding.take_line(issue, row.id)
+        return f"{what}: {head}; {gone}, so its line left this edition"
+    why = funding.listing_why(row, issue.run_date, run.today)
+    if why is not None:
+        funding.put_line(issue, row, why)
+        return (f"{what}: {head}; listed in this edition as "
+                + ("a first listing" if why == "new" else "a closing reminder")
+                + ", and on /grants once it is sent")
+    if row.announced_issue_id is not None:
+        return (f"{what}: {head}; /grants shows it. An edition already announced it, so it "
+                "gets no line today: a line runs once, and once more in the three days "
+                "before it closes")
+    if row.deadline is not None and row.deadline < issue.run_date:
+        return f"{what}: {head}; it closes before this edition's date, so it gets no line"
+    return (f"{what}: {head}; it closes within three days of this edition's date, and a "
+            "line that close to its date needs a read on the edition's own day, so it "
+            "gets no line")
 
 
 async def snapshot_for_issue(

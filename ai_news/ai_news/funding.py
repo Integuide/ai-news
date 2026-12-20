@@ -6,7 +6,8 @@ query. No model calls and no network here: the daily step that fetches pages
 and calls the model is ``ai_news/pipeline/funding.py``.
 
 The whole design turns on one rule: **a date is printed only when our own code
-found it written out, day, month and year, inside one text node of the HTML
+found it written out, day, month and year (or as the end of a named month or
+year: "the end of 2026" is 31 December 2026), inside one text node of the HTML
 our own fetch received from the opportunity's own page (a LessWrong post or
 comment: the HTML the forum's API gave for it), in the sentence stored
 beside it** (:func:`written_dates`, :func:`deadline_sentence`), and
@@ -79,7 +80,7 @@ LEAD_ATTEMPTS_MAX = 3
 URL_MAX = 2000
 
 CLOSED_REASONS = ("page_closed", "page_gone", "stale")
-LEAD_SOURCES = ("ingest", "scout")
+LEAD_SOURCES = ("ingest", "scout", "reviewer")
 # pending: found (a page pointed at it) but not read yet. dismissed: its URL
 # is a dismissed row's, so it is never read.
 LEAD_OUTCOMES = (
@@ -140,14 +141,28 @@ def host_of(url: str | None) -> str:
         return ""
 
 
+def printable_url(url) -> bool:
+    """The one rule for a url a funding line may carry: a non-empty string
+    of printable characters, none of them whitespace. Every surface's gate
+    (``digest.funding_entries``) keeps a line only when its url passes, and
+    ``is_lead_url`` reads no page whose address fails it, so no row is ever
+    listed, and stamped at the send, with a line no reader was shown."""
+    return (isinstance(url, str) and bool(url)
+            and all(ch.isprintable() and not ch.isspace() for ch in url))
+
+
 def is_lead_url(url: str | None) -> bool:
-    """An absolute http(s) URL short enough to store. Never raises: every
-    URL taken from third-party text is asked this before anything else
-    parses it."""
+    """An absolute http(s) URL short enough to store, and a url a line may
+    carry (``printable_url``: urlsplit keeps a space or a private-use
+    character and drops a tab or a newline, and the surfaces would drop
+    such a line). Never raises: every URL taken from third-party text is
+    asked this before anything else parses it."""
     if not isinstance(url, str):
         return False
     url = url.strip()
     if not url or len(url) > URL_MAX or len(url.encode("utf-8", "surrogatepass")) > URL_MAX:
+        return False
+    if not printable_url(url):
         return False
     try:
         parts = urlsplit(url)
@@ -233,16 +248,23 @@ _MONTH_RE = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|jul
              r"|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)")
 _MONTH_NUMBER = {m: n for n, m in enumerate(
     ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
-# Exactly two shapes, single spaces between the parts, ASCII digits only:
+# Exactly three shapes, single spaces between the parts, ASCII digits only:
 #   D[ord] [of ]Month[.][,] YYYY      27 January 2027, 1st of Feb., 2027
 #   Month[.] D[ord][,] YYYY           January 27, 2027, Sept. 3rd 2027
+#   end of [Month[.][,] ]YYYY         end of March 2027, End of 2026: the
+#                                     period's last day (31 March 2027,
+#                                     31 December 2026)
 # Month is a name, its three-letter form or "Sept", in any case (ASCII only:
 # "ſeptember" is not one). ``written_dates`` searches again from each match's
-# start plus one, so every start is tried.
+# start plus one, so every start is tried. The third shape is the
+# maintainer's ask of 2026-12-19 (a page may give its deadline only as the
+# end of a month or a year); ``deadline_sentence`` keeps it only right after
+# a strong closing word.
 _WRITTEN_DATE = re.compile(
     r"(?P<run>"
     r"(?P<d1>[0-9]{1,2})(?:st|nd|rd|th)? (?:of )?(?P<m1>" + _MONTH_RE + r")\.?,? (?P<y1>[0-9]{4})"
     r"|(?P<m2>" + _MONTH_RE + r")\.? (?P<d2>[0-9]{1,2})(?:st|nd|rd|th)?,? (?P<y2>[0-9]{4})"
+    r"|end of (?:(?P<m3>" + _MONTH_RE + r")\.?,? )?(?P<y3>[0-9]{4})"
     r")",
     re.ASCII | re.IGNORECASE,
 )
@@ -280,8 +302,9 @@ def written_dates(node: str) -> list[tuple[int, int, date]]:
     the only place a date is ever read from page text. ``_line`` runs it over
     a line's joined text and keeps only the runs that lie inside one node.
 
-    A run is one of the two shapes of ``_WRITTEN_DATE``; ``D`` makes 1 to 31
-    and the whole is a real calendar date. The character just before the run
+    A run is one of the three shapes of ``_WRITTEN_DATE``; ``D`` makes 1 to 31
+    and the whole is a real calendar date, and "end of [Month] YYYY" is the
+    last day of that month, or of that year (``_period_end``). The character just before the run
     and just after it must be ``_clear`` (the text's edge is clear), so a digit,
     letter, combining mark, variation selector, superscript or invisible
     character touching it ("2\u03038 February", "\u06628 February", "1\u00b2 March",
@@ -302,13 +325,27 @@ def written_dates(node: str) -> list[tuple[int, int, date]]:
         if (end + 1 < len(node) and node[end] in _DASH_OR_SLASH
                 and _numeric(_past_format(node, end + 1, 1))):
             continue
-        d1, m1, y1, m2, d2, y2 = m.group("d1", "m1", "y1", "m2", "d2", "y2")
+        d1, m1, y1, m2, d2, y2, m3, y3 = m.group("d1", "m1", "y1", "m2", "d2", "y2",
+                                                 "m3", "y3")
         try:
+            if y3 is not None:
+                out.append((start, end, _period_end(int(y3), m3)))
+                continue
             out.append((start, end, date(int(y1 or y2), _MONTH_NUMBER[(m1 or m2)[:3].lower()],
                                          int(d1 or d2))))
         except ValueError:
-            continue  # 31 February: not a date
+            continue  # 31 February, or year 0: not a date
     return out
+
+
+def _period_end(year: int, month: str | None) -> date:
+    """The last day of ``month`` of ``year``, or of the year itself when
+    ``month`` is None: what "the end of March 2027" and "the end of 2026"
+    close on. Raises ValueError for a year ``date`` can't hold."""
+    if month is None:
+        return date(year, 12, 31)
+    n = _MONTH_NUMBER[month[:3].lower()]
+    return date(year + (n == 12), n % 12 + 1, 1) - timedelta(days=1)
 
 
 # --- Sentences ----------------------------------------------------------------------
@@ -455,18 +492,37 @@ def _written_dates(toks: list[str]) -> int:
     return count
 
 
+def _is_period_end(run: str) -> bool:
+    """Is a ``written_dates`` run the third shape ("end of 2026")?"""
+    return run[:3].casefold() == "end"
+
+
+def _period_ends(toks: list[str]) -> int:
+    """How many period ends the words hold ("end of 2026", "end of March
+    2027"): "end", "of", a month or not, then four digits, any digits
+    counted: each is one date-like thing in ``date_like_count``."""
+    count = 0
+    for i, tok in enumerate(toks):
+        if tok != "end" or i + 2 >= len(toks) or toks[i + 1] != "of":
+            continue
+        j = i + 2 + (toks[i + 2] in _LOOSE_MONTHS)
+        count += j < len(toks) and len(toks[j]) == 4 and toks[j].isnumeric()
+    return count
+
+
 # A numeric date (12/01/2027, 2027-01-12, 12.1.27), any digits.
 _NUMERIC_DATE = re.compile(r"(?<!\d)\d{1,4}[/.\-]\d{1,2}[/.\-]\d{1,4}(?!\d)")
 
 
 def date_like_count(text: str | None, toks: list[str] | None = None) -> int:
     """The LOOSE count of date-like things in ``text``: written day-and-month
-    pairs with or without a year (``_written_dates``), plus numeric dates.
+    pairs with or without a year (``_written_dates``), period ends
+    (``_period_ends``), plus numeric dates.
     It over-counts on purpose: it only ever counts against a sentence.
     ``toks`` is ``loose_tokens(text)`` when the caller has it already."""
     if toks is None:
         toks = loose_tokens(text)
-    return _written_dates(toks) + len(_NUMERIC_DATE.findall(text or ""))
+    return _written_dates(toks) + _period_ends(toks) + len(_NUMERIC_DATE.findall(text or ""))
 
 
 # The words that make a sentence with one date a deadline (rule (i)). A list,
@@ -521,12 +577,19 @@ def deadline_sentence(page, d: date | None) -> str | None:
     that is at most ``QUOTE_MAX`` characters, holds a written date for ``d``
     (``_line``), and passes ONE of:
 
-    (i) it holds exactly one date-like thing by the loose count
-        (``date_like_count``) and a ``CLOSING_WORDS`` word anywhere; or
+    (i) the date is written with its day, the sentence holds exactly one
+        date-like thing by the loose count (``date_like_count``), and a
+        ``CLOSING_WORDS`` word anywhere; or
     (ii) a ``STRONG_CLOSING_WORDS`` word is the nearest word before that
         date, past at most three of on / the / at / is / of / date / by /
         before / to and any punctuation, within the sentence ("Deadline |
-        1 February 2027", "extended to 6 February 2027").
+        1 February 2027", "extended to 6 February 2027", "Open until | The
+        end of 2026").
+
+    A period end ("the end of March 2027") passes by (ii) only: it dates a
+    result, a spend or a programme's end more often than a deadline
+    ("decisions by the end of March 2027", "spent before the end of 2026"),
+    and a weak word anywhere in the sentence would have printed those.
 
     What it returns is the sentence as the line joins its nodes, format
     characters taken out (``_stored``): what is stored beside the date, and
@@ -546,17 +609,19 @@ def deadline_sentence(page, d: date | None) -> str | None:
                 continue
             while k < len(mine) and mine[k][0] < a:
                 k += 1
-            here: list[int] = []
+            here: list[tuple[int, int]] = []
             while k < len(mine) and mine[k][0] < b:
                 if mine[k][1] <= b:
-                    here.append(mine[k][0])
+                    here.append(mine[k])
                 k += 1
             if not here:
                 continue
             sentence = line.text[a:b]
             toks = loose_tokens(sentence)
-            if ((not CLOSING_WORDS.isdisjoint(toks) and date_like_count(sentence, toks) == 1)
-                    or any(_closing_word_before(line.text[a:s]) for s in here)):
+            dated = [s for s, e in here if not _is_period_end(line.text[s:e])]
+            if ((dated and not CLOSING_WORDS.isdisjoint(toks)
+                 and date_like_count(sentence, toks) == 1)
+                    or any(_closing_word_before(line.text[a:s]) for s, _ in here)):
                 return _stored(sentence)
     return None
 
@@ -816,9 +881,10 @@ _FIELD_DATE_OR_ADDRESS = re.compile(
 
 def holds_date_or_address(text: str | None) -> bool:
     """Does ``text`` hold anything date-like (a written day and month with or
-    without a year, a numeric date) or address-like (the forms above)? A
-    month with a year and no day ("February to June 2027", "Spring 2027")
-    is neither; nor are "$19.2k", "e.g." and "U.S."."""
+    without a year, a numeric date, the end of a named month or year) or
+    address-like (the forms above)? A month with a year and no day
+    ("February to June 2027", "Spring 2027") is neither; nor are "$19.2k",
+    "e.g." and "U.S."."""
     norm = normalise(text)
     if not norm:
         return False
@@ -1630,20 +1696,35 @@ async def select_for_edition(
     today = today_anywhere(now)
     new, closing = [], []
     for row in await open_rows(session, today):
-        if row.deadline is not None and row.deadline < run_date:
-            continue
-        window = in_window(row.deadline, run_date)
-        if row.announced_issue_id is None:
-            if window and not confirmed_on(row, run_date):
-                continue
+        why = listing_why(row, run_date, today)
+        if why == "new":
             new.append(row)
-        elif row.reminded_issue_id is None and window and confirmed_on(row, run_date):
+        elif why == "closing":
             closing.append(row)
     new.sort(key=lambda r: (r.deadline is None, r.deadline or date.max,
                             _aware(r.first_seen_at), r.name.lower()))
     closing.sort(key=lambda r: (r.deadline, r.name.lower()))
     return ([Listing(r, "new") for r in new[:config.FUNDING_MAX_NEW]]
             + [Listing(r, "closing") for r in closing])
+
+
+def listing_why(row: FundingOpportunity, run_date: date, today: date) -> str | None:
+    """The line ``row`` earns in the edition dated ``run_date``: ``"new"``
+    (open, never announced, not closing before ``run_date``, and confirmed
+    that day when its deadline is already inside the window), ``"closing"``
+    (announced, not yet reminded, closing inside the window, confirmed that
+    day), or None. The one rule ``select_for_edition`` and the revise
+    editor's reads (``pipeline/funding.read_for_editor``) both list by."""
+    if state(row, today) != "open":
+        return None
+    if row.deadline is not None and row.deadline < run_date:
+        return None
+    window = in_window(row.deadline, run_date)
+    if row.announced_issue_id is None:
+        return None if window and not confirmed_on(row, run_date) else "new"
+    if row.reminded_issue_id is None and window and confirmed_on(row, run_date):
+        return "closing"
+    return None
 
 
 def snapshot(listings) -> list[dict]:
@@ -1659,6 +1740,47 @@ def snapshot(listings) -> list[dict]:
         }
         for row, why in listings
     ]
+
+
+def line_index(issue: Issue, row_id) -> int | None:
+    """Where ``issue.funding`` lists the opportunity ``row_id``, or None."""
+    for i, e in enumerate(issue.funding if isinstance(issue.funding, list) else []):
+        if isinstance(e, dict) and str(e.get("opportunity_id")) == str(row_id):
+            return i
+    return None
+
+
+def put_line(issue: Issue, row: FundingOpportunity, why: str) -> None:
+    """``row``'s line in ``issue.funding`` as the row now stands: its line
+    rewritten in place (its ``why`` given here), or added at the end of its
+    kind (first listings before reminders, as ``select_for_edition`` orders
+    them). Only an unsent edition's snapshot is ever rewritten: a sent one
+    says what it said."""
+    entries = list(issue.funding) if isinstance(issue.funding, list) else []
+    line = snapshot([Listing(row, why)])[0]
+    at = line_index(issue, row.id)
+    if at is not None:
+        entries[at] = line
+    elif why == "new":
+        at = next((i for i, e in enumerate(entries)
+                   if isinstance(e, dict) and e.get("why") == "closing"), len(entries))
+        entries.insert(at, line)
+    else:
+        entries.append(line)
+    issue.funding = entries
+
+
+def take_line(issue: Issue, row_id) -> bool:
+    """Take the opportunity ``row_id``'s line out of this (unsent) edition
+    only, the row untouched: what a read that finds it closed does. True when
+    there was one."""
+    at = line_index(issue, row_id)
+    if at is None:
+        return False
+    entries = list(issue.funding)
+    del entries[at]
+    issue.funding = entries or None
+    return True
 
 
 async def mark_listed(session: AsyncSession, issue: Issue) -> None:
@@ -1793,6 +1915,99 @@ async def remove_lines(
 
 
 # --- The public query ---------------------------------------------------------------
+
+
+# --- The revise editor's words (docs/funding.md, "The editor's changes") ------------
+
+# The fields the revise editor may reword: the read's display text, which no
+# check of ours proves either. The date, the size, the length, the place and
+# the link come only from a read of the page (``pipeline/funding.read_for_editor``).
+EDITABLE = ("name", "funder", "kind", "note")
+_EDIT_LIMITS = {"name": NAME_MAX, "funder": FUNDER_MAX, "note": NOTE_MAX}
+
+
+def editor_text(key: str, value) -> tuple[str | None, str | None]:
+    """``(text, None)`` when the editor's new ``key`` passes the read's own
+    rules for that field (text, no control character, format characters
+    stripped and spaces collapsed, within its limit, a ``kind`` from
+    ``KINDS``, no date or address in a name, funder or note; only a note may
+    be empty), else ``(None, why)`` in our words."""
+    if key not in EDITABLE:
+        return None, f"{key} is not a field the editor may change"
+    if not isinstance(value, str):
+        return None, f"{key} is not text"
+    if _control_chars(value):
+        return None, f"{key} holds a control character"
+    text = " ".join(_strip_format(value).split())
+    if key == "kind":
+        return (text, None) if text in KINDS else (None, "kind is not one of " + ", ".join(KINDS))
+    if not text and key != "note":
+        return None, f"{key} is empty"
+    if len(text) > _EDIT_LIMITS[key]:
+        return None, f"{key} is over the limit of {_EDIT_LIMITS[key]} characters"
+    if holds_date_or_address(text):
+        return None, f"{key} holds a date or an address"
+    return text, None
+
+
+async def _edited_row(session: AsyncSession, entry: dict) -> FundingOpportunity | None:
+    """The row an ``edit`` entry names: by ``id``, or by ``url``, the row
+    whose own page that is (a dismissed one first, so it is refused; then an
+    open one; then the latest closed one)."""
+    if "id" in entry:
+        try:
+            return await session.get(FundingOpportunity, uuid.UUID(str(entry["id"])))
+        except ValueError:
+            return None
+    rows = await _rows_for_keys(session, {url_key(entry.get("url"))})
+    today = today_anywhere()
+    rows.sort(key=lambda r: ({"dismissed": 0, "open": 1}.get(state(r, today), 2),
+                             -_aware(r.first_seen_at).timestamp()))
+    return rows[0] if rows else None
+
+
+async def edit_rows(session: AsyncSession, issue: Issue, edits) -> None:
+    """Apply the revise editor's ``edit`` entries (``{"id": <uuid>}`` or
+    ``{"url": <its page>}``, and ``field: text, ...``, each already passed
+    by ``editor_text``): the row takes the
+    new words, so ``/grants`` shows them, and so does this edition's line
+    when it lists the opportunity. A SENT edition keeps its own words (a
+    ``Correction:`` changes those), and another unsent one keeps its line as
+    assembled. A dismissed or unknown id changes nothing. Each change is
+    logged with its before and after (the way back is another reply, or the
+    old words from the journal), and one note says what changed, by id and
+    field names only: the words are a page's and the editor's, and the
+    revise editor reads the notes as ours."""
+    done: set = set()
+    for n, e in enumerate(edits or [], 1):
+        row = await _edited_row(session, e)
+        if row is None or row.dismissed_at is not None or row.id in done:
+            note_anomaly("funding", f"the revise editor's funding change {n} was not made: "
+                         + ("it names no opportunity we hold" if row is None else
+                            f"opportunity {row.id} was removed earlier, and a removed "
+                            "opportunity stays off" if row.dismissed_at is not None else
+                            f"it is a second change to opportunity {row.id}"))
+            continue
+        done.add(row.id)
+        changed = [k for k in EDITABLE if k in e and e[k] != (getattr(row, k) or "")]
+        if not changed:
+            continue
+        for k in changed:
+            logger.info("funding: the editor changed opportunity %s's %s from %r to %r",
+                        row.id, k, getattr(row, k), e[k])
+            setattr(row, k, e[k])
+        listed = line_index(issue, row.id)
+        if listed is not None:
+            put_line(issue, row, issue.funding[listed].get("why") or "new")
+        note_anomaly(
+            "funding",
+            f"opportunity {row.id}'s {' and '.join(changed)} reworded by the revise "
+            "editor: /grants shows the new words"
+            + (", and so does this edition's line" if listed is not None else "")
+            + (", and the editions already sent keep theirs"
+               if row.announced_issue_id is not None else ""),
+        )
+    await session.flush()
 
 
 def closed_on(row) -> date | None:

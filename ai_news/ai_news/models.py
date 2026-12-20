@@ -1398,7 +1398,8 @@ class FundingOpportunity(UUIDMixin, TimestampMixin, Base):
     passed ``funding.validate_read`` (``funding.record_read``). ``url`` is
     where our fetch ended, never a model-supplied address; ``deadline`` is set
     only with ``deadline_quote``, the sentence of the page in which our code
-    found that day, month and year written out (``funding.deadline_sentence``),
+    found that day, month and year written out, or the end of that month or
+    year (``funding.deadline_sentence``),
     or, on a rolling row with no date, the sentence found for its rolling
     quote. A row's state (open / closed / dismissed) is derived by
     ``funding.state``: nothing writes "closed" because a date passed.
@@ -1480,7 +1481,7 @@ class FundingLead(UUIDMixin, Base):
 
     url_key: Mapped[str] = mapped_column(String(2048), nullable=False)
     url: Mapped[str] = mapped_column(String(2048), nullable=False)
-    # ingest | scout (funding.LEAD_SOURCES)
+    # ingest | scout | reviewer (funding.LEAD_SOURCES)
     source: Mapped[str] = mapped_column(String(16), nullable=False)
     # funding.LEAD_OUTCOMES
     outcome: Mapped[str] = mapped_column(String(20), nullable=False)

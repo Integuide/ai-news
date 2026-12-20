@@ -287,8 +287,12 @@ def test_hostile_answers_never_raise_and_never_keep_a_date_our_code_did_not_find
     ("DECEMBER 11, 2026", date(2026, 12, 11)), ("05 june 2027", date(2027, 6, 5)),
     ("(27 January 2027)", date(2027, 1, 27)), ("27 January 2027, 23:59", date(2027, 1, 27)),
     ("closes on 29 February 2028.", date(2028, 2, 29)),
+    # The third shape: the end of a named month or year is its last day.
+    ("end of 2026", date(2026, 12, 31)), ("the end of March 2027", date(2027, 3, 31)),
+    ("End of Sept. 2027", date(2027, 9, 30)), ("end of February 2028", date(2028, 2, 29)),
+    ("END OF DECEMBER, 2026", date(2026, 12, 31)), ("(end of Feb 2027)", date(2027, 2, 28)),
 ])
-def test_written_dates_reads_the_two_shapes(node, want):
+def test_written_dates_reads_the_three_shapes(node, want):
     assert [d for _, _, d in funding.written_dates(node)] == [want]
 
 
@@ -308,9 +312,51 @@ def test_written_dates_reads_the_two_shapes(node, want):
     "Applications close \u1369 January 2027",   # an Ethiopic digit is not a day
     "27 \u017fept 2027",           # a long s is not an ASCII month
     "", "\u0662\u0667 January 2027",
+    # The third shape takes only "end of", a month or none, and the year.
+    "weekend of 2026", "end of 2026-27", "end of 20261", "end of  2026", "end-of-2026",
+    "end of the 2026 round", "end of year 2026", "endof 2026", "end of Q1 2027",
+    "end of 0000", "end of Dec 9999", "end of 2\u06626", "end of Janvier 2027",
+    "end of \u0662\u0660\u0662\u0666",
 ])
 def test_written_dates_refuses_anything_else(node):
     assert funding.written_dates(node) == []
+
+
+def test_the_end_of_a_period_is_a_deadline_only_beside_its_own_closing_word():
+    # A page that gives no day, only "Open until | The end of 2026" (a label
+    # and its value) and "We will close applications at the end of 2026.".
+    real = step.parse_page(
+        '<dl><div><dt><span>Open until</span></dt><dd>The end of 2026</dd></div></dl>'
+        '<p>We will close applications at the end of 2026.</p>')
+    assert funding.deadline_sentence(real, date(2026, 12, 31)) == "Open until The end of 2026"
+    assert nominate(real, "2026-12-31").deadline == date(2026, 12, 31)
+    alone = funding.PageText((("The end of 2026",),))
+    assert funding.deadline_sentence(alone, date(2026, 12, 31)) is None
+    # A period end passes only right after a strong closing word (rule (ii)):
+    # it dates a result, a spend or a programme's end more often than a
+    # deadline, and a weak word anywhere would have printed those.
+    for sentence, d, kept in (
+            ("Deadline: end of March 2027", date(2027, 3, 31), True),
+            ("Applications are open until the end of 2026.", date(2026, 12, 31), True),
+            ("Applications close at the end of March 2027.", date(2027, 3, 31), True),
+            ("We will announce decisions by the end of March 2027.", date(2027, 3, 31), False),
+            ("Funding must be spent before the end of 2026.", date(2026, 12, 31), False),
+            ("Grants are funded through the end of 2025 and close later.",
+             date(2025, 12, 31), False),
+            ("The programme ends at the end of June 2027.", date(2027, 6, 30), False),
+            ("We will close applications at the end of 2026.", date(2026, 12, 31), False)):
+        page = funding.PageText(((sentence,),))
+        assert (funding.deadline_sentence(page, d) is not None) == kept, sentence
+    # With another date in the sentence, only a strong closing word before it.
+    both = "Applications open 1 February 2027 and close at the end of March 2027."
+    assert nominate(both, "2027-03-31").deadline == date(2027, 3, 31)
+    assert nominate(both, "2027-02-01").deadline is None
+    # Counted as date-like everywhere the loose count is.
+    assert funding.date_like_count("until the end of March 2027") == 1
+    assert funding.holds_date_or_address("for founders; open until the end of 2026")
+    assert not funding.open_sentence(
+        "We review applications on a rolling basis until the end of 2026.",
+        "We review applications on a rolling basis")
 
 
 def test_a_date_is_read_only_inside_one_text_node():
