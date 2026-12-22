@@ -16,6 +16,7 @@ from datetime import datetime
 from ai_news import config
 from ai_news.audio.models import SPOKEN_DISCLOSURE
 from ai_news.models import ITEM_AUTHOR_MAX_LEN
+from ai_news.private_note import cut_keeping_note, without_private_note
 
 # --- Untrusted-content fencing ----------------------------------------------
 #
@@ -552,7 +553,9 @@ def format_scoring_user_prompt(
             f"source: {_fence(it.get('source_name', ''), limit=200)}\n"
             f"title: {_fence(it.get('title', ''), limit=500)}\n"
             f"{url_line}"
-            f"summary: {_fence(it.get('summary') or '', limit=summary_limit)}\n"
+            # The scorer's reason and categories can be published, and a tip's
+            # private note is for the editor.
+            f"summary: {_fence(without_private_note(it.get('summary')), limit=summary_limit)}\n"
             f"{media_lines(it.get('engagement'), detail=True)}"
         )
     lines.append("\nReturn the JSON array now.")
@@ -982,9 +985,9 @@ and the occasional forecast or essay argument that could plausibly influence \
 the field's thinking. What doesn't: routine announcements, incremental \
 updates, personnel/process news without larger consequence — the reader \
 should NEED to know each story now and be generally aware of it, not merely \
-find it useful to look up later if it ever becomes relevant. When in doubt, \
-leave it out: a two-story edition of durable news beats a six-story edition \
-of forgettable items. One standing tilt: most readers are in Australia, so \
+find it useful to look up later if it ever becomes relevant. Leave out a \
+story that clearly misses that bar: a two-story edition of durable news \
+beats a six-story edition of forgettable items. One standing tilt: most readers are in Australia, so \
 an Australian government move on frontier AI that would sit just under this \
 bar from another middle power clears it (an Australian government plan for \
 mandatory frontier-AI safeguards and a regulator ran on this tilt: from \
@@ -2362,6 +2365,15 @@ REVISE_TITLE_FENCE_LIMIT = 500
 REPLY_QUOTED_POST_FENCE_LIMIT = 1500
 
 
+def _editor_summary(c: dict, *, limit: int) -> str:
+    """A candidate's fenced summary in the assembly and revise prompts. A tip's
+    ends in the maintainer's note, which the cut keeps."""
+    summary = c.get("summary") or ""
+    if c.get("maintainer_pick"):
+        summary = cut_keeping_note(summary, limit)
+    return _fence(summary, limit=limit)
+
+
 def _title_field(entry: dict) -> str:
     """A prompt item's title line: the fenced title, or the marker telling
     the editor a headline is needed. Two kinds of row are flagged
@@ -2699,7 +2711,7 @@ def format_revise_user_prompt(
                 f"title: {_title_field(c)}\n"
                 f"url: {_fence(c.get('url',''), limit=400)}\n"
                 f"source: {_fence(c.get('source_name',''), limit=200)}\n"
-                f"summary: {_fence(c.get('summary') or '', limit=400)}\n"
+                f"summary: {_editor_summary(c, limit=400)}\n"
                 f"{media_lines(c.get('engagement'), listed_above=c.get('item_id') in quick_ids)}"
             )
     else:
@@ -3751,12 +3763,12 @@ Ground rules:
 - **Never fabricate a source URL.** Only include URLs you actually found via
   web_search and that really support the explanation. An empty sources list is
   fine and is better than a made-up link.
-- Keep "reason" to 1-2 sentences, factual and grounded. Frame it for a general
+- Keep "reason" under about 50 words, factual and grounded. Frame it for a general
   reader: what the swing might signal about capabilities, risk, or governance.
 
 Return ONLY this JSON object (no markdown fences):
 {
-  "reason": "1-2 sentence suspected explanation, or a note that there's no clear catalyst",
+  "reason": "the suspected explanation, or a note that there's no clear catalyst",
   "sources": [{"title": "...", "url": "https://... (real, found via search)"}]
 }""" + UNTRUSTED_CONTENT_GUARD + READER_VOICE_GUARD
 
@@ -3848,7 +3860,7 @@ def format_assembly_user_prompt(
             f"source: {_fence(c.get('source_name', ''), limit=200)}\n"
             f"title: {_title_field(c)}\n"
             f"url: {_fence(c['url'], limit=400)}\n"
-            f"summary: {_fence(c.get('summary') or '', limit=500)}\n"
+            f"summary: {_editor_summary(c, limit=500)}\n"
             f"{media_lines(c.get('engagement'))}"
             f"categories: {cats}\n"
         )
@@ -4082,13 +4094,13 @@ substitute a URL that does not appear in (or directly resolve from) the submissi
 - "title": a plain news headline stating what the linked page reports or announces \
 — never a content-type label prefix like "Tweet:" or "Article:". This becomes the \
 digest headline, so write it as one.
-- "summary": 1-3 sentences of what the page actually says. When the maintainer's \
-own words in the mail frame WHY they sent it (e.g. "older paper, worth an In Case \
-You Missed It", "this is what the new OpenAI post is citing"), end the summary \
-with that framing as "Maintainer's note: …" — the editor routes on it. That \
-suffix is the one deliberate exception to the reader-facing voice rules below: \
-it is routing metadata read only by the editor (who never copies it into \
-reader prose); everything before it is written for readers.
+- "summary": what the page actually says, in at most about 60 words, written for \
+readers. Why the maintainer sent it goes in "maintainer_note", never here.
+- "maintainer_note": what the maintainer's own words in the mail say about WHY they \
+sent it (e.g. "older paper, worth an In Case You Missed It", "this is what the new \
+OpenAI post is citing"), in at most about 40 words; "" when the mail doesn't say. The \
+editor routes the story on it, and nobody else sees it, so this one field is outside \
+the reader-facing voice rules below.
 - "source_name": the publication, lab, organisation, or author behind the page \
 at that URL (e.g. "Anthropic", "Ars Technica", "@karpathy on X"), and nothing \
 else. Readers see it as the story's attribution, so who shared or flagged the \
@@ -4100,7 +4112,9 @@ If you have the web_fetch tool, open each link and read it before writing its \
 title/summary — the email usually gives you nothing else to go on. If a fetch \
 fails or is unavailable (a login-walled tweet, a JS-only page), still include the \
 entry: derive the best title you can from the URL itself (domain, slug, handle) \
-and any text in the email, and keep the summary honest about what you could see. \
+and any text in the email that describes the page (a forwarded headline, never the \
+maintainer's own words to the editor), and keep the summary honest about what you \
+could see. \
 Skip links that are plainly not news content (unsubscribe links, mailto:, a \
 newsletter's own footer boilerplate, tracking pixels).
 
@@ -4139,7 +4153,7 @@ evidence something is fictional — describe what the page says.
 
 Return ONLY this JSON array (no markdown fences), one entry per kept link:
 [{"submission_id": "...", "url": "https://...", "title": "...", "summary": "...",
-  "source_name": "..."}]
+  "maintainer_note": "...", "source_name": "..."}]
 An empty array is valid when no submission contains a usable news link.\
 """ + UNTRUSTED_CONTENT_GUARD + READER_VOICE_GUARD
 
@@ -4209,8 +4223,8 @@ skipped.
 - "title": a plain news headline stating what the linked story reports or \
 announces — this becomes a digest headline candidate, so write it as one, \
 never a label like "Item 3:" or "Link:".
-- "summary": 1-3 sentences of what happened, drawn from the newsletter's own \
-coverage (keep the newsletter's analysis when it adds substance).
+- "summary": what happened, in at most about 60 words, drawn from the \
+newsletter's own coverage (keep the newsletter's analysis when it adds substance).
 - "source_name": the publication, lab, organisation, or person behind the \
 LINKED page (e.g. "Anthropic", "arXiv", "Reuters") — not the newsletter.
 - "author": the linked story's author(s) when the newsletter names them, else null.
@@ -4509,7 +4523,8 @@ def format_note_approval_user_prompt(reply: str, notes: list[dict]) -> str:
 # a corrected edition's corrections are read out, the output shape is spelled
 # out (his call used a JSON schema), and the fence + the post-cutoff note are
 # ours. It keeps his sentence-count wording on purpose: those rules were tuned
-# on Opus 5.5, the model this call is pinned to (config.AUDIO_SCRIPT_MODEL).
+# by ear, on Opus 5.5. The call runs on Opus 5.6 since 2026-12-22
+# (config.AUDIO_SCRIPT_MODEL), with the prompt as it was.
 #
 # No editorial lens and no READER_VOICE_GUARD: this writer judges nothing and is
 # never shown the lens, so it has no audience to name. Its input is the

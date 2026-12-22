@@ -25,6 +25,7 @@ from ai_news import webhooks
 from ai_news.llm.provider import LLMProvider, ScoreInput, _is_http_url
 from ai_news.models import EMPTY_CATEGORIES, Item, ItemStatus, Source, ITEM_AUTHOR_MAX_LEN
 from ai_news.pipeline.score import AGED_OUT_REASON
+from ai_news.private_note import without_private_note
 from ai_news.sources import x as x_source
 from ai_news.sources.base import strip_html, strip_tracking_params
 
@@ -399,7 +400,7 @@ def has_own_text(item) -> bool:
     text post with no body (its summary is that line alone) has none either:
     ``_quote_text`` strips the line and would fall back to the title the same
     way (#1022 review)."""
-    return bool(strip_hn_traction(item, (item.summary or "").strip()).strip())
+    return bool(strip_hn_traction(item, without_private_note(item.summary).strip()).strip())
 
 
 # The HN adapter ends every summary with its own traction line ("264 points,

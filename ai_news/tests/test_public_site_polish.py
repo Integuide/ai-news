@@ -259,6 +259,24 @@ def test_the_home_signup_block_is_the_subscribe_anchor():
     assert 'id="subscribe-form"' in block
 
 
+def test_the_home_page_shows_the_edition_before_the_forms():
+    """The maintainer's order (2026-12-22): the intro, today's edition, then
+    the subscribe box and the feedback box. With no edition yet, the section
+    is hidden along with the divider it opens with, so one divider still
+    stands between the intro and the first form."""
+    empty = _index_html()
+    filled = archive_routes.render_home(empty, _issue("Digest: A day"), [])
+    for page in (empty, filled):
+        places = [page.index(mark) for mark in (
+            'class="bill', 'id="today"', 'id="subscribe"', 'id="contact"', "<footer")]
+        assert places == sorted(places)
+        intro, rest = page.split("</section>", 1)
+        today, forms = rest.split("</section>", 1)
+        assert today.count('class="orn') == 1
+        assert forms.split('id="subscribe"')[0].count('class="orn') == 1
+        assert ('style="--i:2" hidden>' in today) is (page is empty)
+
+
 def test_the_edition_page_carries_the_subscribe_box_and_the_archive_index_does_not():
     """Search and shared links land on an edition. It never said what the
     product is, and the one route to subscribing was a footer link about 17

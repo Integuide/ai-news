@@ -263,6 +263,31 @@ def test_a_reply_cut_off_at_max_tokens_is_a_problem_even_when_it_parses():
     assert "max_tokens" in _json_object_problem(resp("max_tokens"))
 
 
+# Every stop that is not an answer, one the API has not invented yet included.
+@pytest.mark.parametrize("stop", [
+    "max_tokens", "model_context_window_exceeded", "schema_enforcement_failed",
+    "pause_turn", "a_reason_from_next_year"])
+def test_only_a_finished_reply_is_read_as_the_answer(stop):
+    """The text here is complete, valid JSON. Reading on by default is what
+    let a new stop reason through: until 2026-12-22 only ``max_tokens`` was
+    checked, and Opus 5.6 and Sonnet 5.6 added ``schema_enforcement_failed``."""
+    from types import SimpleNamespace
+
+    from ai_news.llm.provider import _json_object_problem, _reply_text
+
+    def resp(stop):
+        return SimpleNamespace(
+            stop_reason=stop,
+            content=[SimpleNamespace(type="text", text='{"subject": "S"}')])
+
+    assert stop in _json_object_problem(resp(stop))
+    with pytest.raises(RuntimeError, match=f"stopped at {stop}"):
+        _reply_text(resp(stop), "a call")
+    for finished in ("end_turn", "stop_sequence", "tool_use"):
+        assert _json_object_problem(resp(finished)) is None
+        assert _reply_text(resp(finished), "a call") == '{"subject": "S"}'
+
+
 def test_json_object_problem_reports_shape_and_parse_failures():
     from types import SimpleNamespace
 
@@ -1761,13 +1786,13 @@ async def test_complete_raises_on_a_reply_cut_off_at_max_tokens():
     prov = ClaudeProvider(api_key="sk-ant-test", use_batch=False)
     prov.client.messages.create = AsyncMock(return_value=_cut_off_msg(_SCORES_JSON))
     with pytest.raises(RuntimeError, match="stopped at max_tokens"):
-        await prov._complete("claude-sonnet-5-5", "sys", "user")
+        await prov._complete("claude-sonnet-5-6", "sys", "user")
 
     finished = NS(stop_reason="end_turn", content=[NS(type="text", text="fine")])
     prov.client.messages.create = AsyncMock(return_value=finished)
-    assert await prov._complete("claude-sonnet-5-5", "sys", "user") == "fine"
+    assert await prov._complete("claude-sonnet-5-6", "sys", "user") == "fine"
     prov.client.messages.create = AsyncMock(return_value=_sync_msg("also fine"))
-    assert await prov._complete("claude-sonnet-5-5", "sys", "user") == "also fine"
+    assert await prov._complete("claude-sonnet-5-6", "sys", "user") == "also fine"
 
 
 async def test_score_group_cut_off_at_max_tokens_stays_unscored_for_retry():
@@ -1864,6 +1889,65 @@ async def test_direct_json_calls_treat_a_cut_off_reply_as_a_failed_call():
         direction="rose", points=12, prob_before=0.4, prob_after=0.52,
     ))
     assert swing.reason != "Model reason"
+
+
+@pytest.mark.parametrize("level", ["high", "low"])
+async def test_every_search_tier_call_states_its_effort(
+        level, monkeypatch, _batch_every_group):
+    """A call that sends no level runs at its model's API default, and the
+    default moved with the model: "high" on Sonnet 5.5, "medium" on Sonnet
+    5.6 (2026-12-22). So every Claude call of the search/scoring tier states
+    SEARCH_TIER_EFFORT, the scout's re-ask and the scoring batch included."""
+    from types import SimpleNamespace as NS
+    from unittest.mock import AsyncMock
+
+    from ai_news import config
+    from ai_news.llm.provider import SwingExplainInput
+
+    monkeypatch.setattr(config, "SEARCH_TIER_EFFORT", level)
+    prov = ClaudeProvider(api_key="sk-ant-test", use_batch=False)
+    prov.scout_openrouter_model = prov.scoring_openrouter_model = ""  # the Claude paths
+    sent = AsyncMock(return_value=_sync_msg("no JSON here"))
+    prov.client.messages.create = sent
+
+    async def tips():
+        await prov.extract_tips(
+            [{"id": "1", "sender": "m@e.com", "subject": "", "body": "https://lab.example/p"}])
+
+    async def roundups():
+        with pytest.raises(ValueError):
+            await prov.extract_roundup_items({
+                "title": "W", "url": "https://news.example/i", "summary": "", "source_name": "N"})
+
+    async def swing():
+        await prov.explain_swing(SwingExplainInput(
+            question="Will X happen?", url="https://manifold.markets/m",
+            direction="rose", points=12, prob_before=0.4, prob_after=0.52))
+
+    calls = {
+        "scoring": (lambda: prov.score_items(_two_inputs()), 1),
+        "research": (lambda: prov._delegate_research("Was it retracted?"), 1),
+        "scout and its re-ask": (lambda: prov.search_web("new evals", None), 2),
+        "tips": (tips, 1),
+        "roundups": (roundups, 1),
+        "author contacts": (lambda: prov.discover_author_contacts(
+            [{"item_id": "id-1", "title": "T", "url": "http://e/1", "author": "J"}]), 1),
+        "approval": (lambda: prov.interpret_note_approval(
+            "Sounds good!", [{"position": 1, "to": "a@e.com", "subject": "s", "body": "b"}]), 1),
+        "memo": (lambda: prov.distill_editorial_notes(["keep it short"], window_days=14), 1),
+        "manifold": (swing, 1),
+    }
+    for name, (call, requests) in calls.items():
+        sent.reset_mock()
+        await call()
+        assert [c.kwargs.get("output_config") for c in sent.await_args_list] \
+            == [{"effort": level}] * requests, name
+
+    prov.scoring_use_batch = True
+    prov._run_batch = AsyncMock(return_value={})
+    await prov.score_items(_two_inputs())
+    (request,) = prov._run_batch.await_args.args[0]
+    assert request["params"]["output_config"] == {"effort": level}
 
 
 # --- ClaudeProvider assembly/revise: batch transport ------------------------
@@ -2034,6 +2118,8 @@ def test_web_search_tool_version_tracks_model():
     assert _web_search_tool("claude-sonnet-4-6", 3)["type"] == "web_search_20260209"
     assert _web_search_tool("claude-sonnet-5", 3)["type"] == "web_search_20260209"
     assert _web_search_tool("claude-sonnet-5-5", 3)["type"] == "web_search_20260209"
+    assert _web_search_tool("claude-sonnet-5-6", 3)["type"] == "web_search_20260209"
+    assert _web_search_tool("claude-opus-5-6", 3)["type"] == "web_search_20260209"
     # Haiku 5.5 took both 20260209 revisions in a live request (2026-10-08).
     assert _web_search_tool("claude-haiku-5-5", 3)["type"] == "web_search_20260209"
     assert _web_search_tool("claude-haiku-4-5-20251001", 3)["type"] == "web_search_20250305"
@@ -2054,6 +2140,8 @@ def test_web_fetch_tool_version_and_gating():
     assert _web_fetch_tool("claude-sonnet-4-6", 5)["type"] == "web_fetch_20260209"
     assert _web_fetch_tool("claude-sonnet-5", 5)["type"] == "web_fetch_20260209"
     assert _web_fetch_tool("claude-sonnet-5-5", 5)["type"] == "web_fetch_20260209"
+    assert _web_fetch_tool("claude-sonnet-5-6", 5)["type"] == "web_fetch_20260209"
+    assert _web_fetch_tool("claude-opus-5-6", 5)["type"] == "web_fetch_20260209"
     assert _web_fetch_tool("claude-opus-4-8", 5)["name"] == "web_fetch"
     assert _web_fetch_tool("claude-haiku-5-5", 5)["type"] == "web_fetch_20260209"
     assert _web_fetch_tool("claude-haiku-4-5-20251001", 5) is None
@@ -2092,6 +2180,8 @@ def test_model_max_tokens_is_the_model_ceiling():
     assert _model_max_tokens("claude-opus-5") == 128_000
     assert _model_max_tokens("claude-sonnet-5") == 128_000
     assert _model_max_tokens("claude-sonnet-5-5") == 128_000
+    assert _model_max_tokens("claude-sonnet-5-6") == 128_000
+    assert _model_max_tokens("claude-opus-5-6") == 128_000
     assert _model_max_tokens("claude-sonnet-4-6") == 64_000
     assert _model_max_tokens("claude-haiku-5-5") == 128_000
     assert _model_max_tokens("claude-haiku-4-5-20251001") == 64_000
@@ -2883,15 +2973,18 @@ async def test_two_re_asks_at_most_and_only_after_an_empty_one():
     )
     assert resp is prose and prov._create_checked.await_count == 2
 
-    # An empty re-ask that did not END (a leaked pause) is not asked again.
+    # An empty re-ask that did not END (a leaked pause) is not asked again: it
+    # raises, like every re-ask that did not finish, into the same degrade path.
     paused = _empty_turn()
     paused.stop_reason = "pause_turn"
     prov._create_checked = AsyncMock(side_effect=[_empty_turn(), paused])
-    resp = await prov._run_tool_loop(
-        model="claude-fable-5-2", system="s", tools=[], dispatch={},
-        messages=[{"role": "user", "content": "hi"}], max_turns=4, expect_json_object=True,
-    )
-    assert resp is paused and prov._create_checked.await_count == 2
+    with pytest.raises(RuntimeError, match="re-emit stopped at pause_turn"):
+        await prov._run_tool_loop(
+            model="claude-fable-5-2", system="s", tools=[], dispatch={},
+            messages=[{"role": "user", "content": "hi"}], max_turns=4,
+            expect_json_object=True,
+        )
+    assert prov._create_checked.await_count == 2
 
     # A second re-ask cut off at max_tokens raises like the first would.
     cut = _sync_msg('{"subject": "x"')
@@ -4252,10 +4345,11 @@ def test_configured_editorial_pin_clears_every_model_gate():
     """The gates that decide tool revisions, output ceiling and effort are all
     PREFIX matches, and every other test in this file spells a model id by
     hand — so a pin bump (`claude-fable-5` → `claude-fable-5-1`, 2026-09-04;
-    Fable 5.1 → `claude-opus-5-5`, 2026-09-23; `claude-fable-5-2`, 2026-11-10)
+    Fable 5.1 → `claude-opus-5-5`, 2026-09-23; `claude-fable-5-2`, 2026-11-10;
+    `claude-opus-5-6`, 2026-12-22)
     could silently land on a model none of them cover. This one asserts
-    against ``config.MODEL_EDITORIAL`` itself — and ``MODEL_OPUS_5_5``, the
-    one-env-var rollback target: whatever
+    against ``config.MODEL_EDITORIAL`` itself — and ``MODEL_FABLE``, the
+    one-env-var rollback target, and the search tier's pin: whatever
     the editorial calls are pinned to must get the dynamic search + fetch tools,
     the 128K ceiling, the effort param, and a real price row — a pin that
     quietly loses one of those degrades the editor instead of erroring."""
@@ -4265,7 +4359,7 @@ def test_configured_editorial_pin_clears_every_model_gate():
         _effort_config, _model_max_tokens, _web_fetch_tool, _web_search_tool,
     )
 
-    for pin in (config.MODEL_EDITORIAL, config.MODEL_FABLE, config.MODEL_OPUS_5_5):
+    for pin in (config.MODEL_EDITORIAL, config.MODEL_FABLE, config.MODEL_SONNET):
         assert _web_search_tool(pin, 3)["type"] == "web_search_20260209"
         assert _web_fetch_tool(pin, 5)["type"] == "web_fetch_20260209"
         assert _model_max_tokens(pin) == 128_000
@@ -5056,7 +5150,7 @@ async def test_run_batch_streams_the_results_again_after_a_drop(monkeypatch):
         _DroppingIter([_billed_entry("score-0", "A")], httpx.ReadError("dropped")),
         _AsyncIter([_billed_entry("score-0", "A"), _billed_entry("score-1", "B")]),
     ])
-    requests = [ClaudeProvider._batch_request(f"score-{i}", "claude-sonnet-5-5", "s", "u")
+    requests = [ClaudeProvider._batch_request(f"score-{i}", "claude-sonnet-5-6", "s", "u")
                 for i in range(2)]
 
     assert await prov._run_batch(requests) == {"score-0": "A", "score-1": "B"}
@@ -5081,7 +5175,7 @@ async def test_run_batch_second_stream_failure_raises_but_keeps_the_billed_entri
         _DroppingIter([_billed_entry("score-0", "A")], httpx.ReadError("dropped")),
         _DroppingIter([], httpx.ReadError("dropped again")),
     ])
-    requests = [ClaudeProvider._batch_request(f"score-{i}", "claude-sonnet-5-5", "s", "u")
+    requests = [ClaudeProvider._batch_request(f"score-{i}", "claude-sonnet-5-6", "s", "u")
                 for i in range(2)]
 
     with pytest.raises(httpx.ReadError):

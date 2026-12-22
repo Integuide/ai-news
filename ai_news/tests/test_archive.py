@@ -106,7 +106,7 @@ async def test_home_renders_todays_issue_with_its_permalink(session, monkeypatch
     html = _body(resp)
 
     assert resp.status_code == 200 and resp.headers["cache-control"] == "public, max-age=300"
-    assert '<section id="today" class="today">' in html          # no longer hidden
+    assert '<section id="today" class="today reveal" style="--i:2">' in html          # no longer hidden
     assert f'<a id="today-link" href="/archive/{issue.id}">' in html
     assert '<p class="meta" id="today-date">Wednesday 3 June 2026</p>' in html
     # subject escaped, and without the email's "Digest:" prefix
@@ -120,7 +120,7 @@ async def test_home_renders_todays_issue_with_its_permalink(session, monkeypatch
 
 async def test_home_before_the_first_edition_keeps_the_section_hidden(session):
     html = _body(await archive_routes.index(_get(), session))
-    assert '<section id="today" class="today" hidden>' in html
+    assert '<section id="today" class="today reveal" style="--i:2" hidden>' in html
     assert '<a id="today-link" href="/archive">' in html
 
 
@@ -141,7 +141,7 @@ async def test_home_db_failure_serves_the_page_without_todays_issue(session):
 
     resp = await archive_routes.index(_get(), _BrokenDB())
     assert resp.status_code == 200
-    assert '<section id="today" class="today" hidden>' in _body(resp)
+    assert '<section id="today" class="today reveal" style="--i:2" hidden>' in _body(resp)
     # a transient failure is not cached: the next load tries again (review on #793)
     assert resp.headers["cache-control"] == "no-store"
 
@@ -157,7 +157,7 @@ async def test_home_render_failure_serves_the_page_without_todays_issue(session,
     monkeypatch.setattr(templates, "render_issue_body", _boom)
     resp = await archive_routes.index(_get(), session)
     assert resp.status_code == 200
-    assert '<section id="today" class="today" hidden>' in _body(resp)
+    assert '<section id="today" class="today reveal" style="--i:2" hidden>' in _body(resp)
     assert resp.headers["cache-control"] == "no-store"
 
 
@@ -888,7 +888,7 @@ async def test_api_latest_html_is_the_archive_renderer_verbatim(session):
 async def test_edition_links_open_third_party_in_a_new_tab(session):
     """Every third-party link in an edition opens in a new tab (on BOTH surfaces
     — it's one renderer): a reader clicking a story off the landing page keeps
-    the signup form it sits under. Internal /archive links stay in-tab, and a
+    the page, signup form included. Internal /archive links stay in-tab, and a
     scheme-neutralised href must not open a blank tab either."""
     issue = await _sent_issue(session, run_date=date(2026, 6, 8), subject="Tabs")
     issue.quick_takes = [{"title": "t", "url": "https://x.example/status/3",

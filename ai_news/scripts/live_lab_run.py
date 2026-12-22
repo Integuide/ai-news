@@ -19,12 +19,12 @@ verify the system surfaces them (and to find which stage loses them).
 
 Env knobs (read before app config):
   LAB_DB              SQLite path (default /tmp/ainews_lab/lab.db)
-  LAB_SCORING_MODEL   default claude-sonnet-5-5     (prod-like)
-  LAB_ASSEMBLY_MODEL  default claude-fable-5-2      (prod-like)
-  LAB_SEARCH_MODEL    default claude-sonnet-5-5     (prod-like)
+  LAB_SCORING_MODEL   default claude-sonnet-5-6     (prod-like)
+  LAB_ASSEMBLY_MODEL  default claude-opus-5-6       (prod-like)
+  LAB_SEARCH_MODEL    default claude-sonnet-5-6     (prod-like)
   LAB_LOOKBACK_DAYS   first-run ingest window (default 2)
 
-Costs real API money (scoring ~600 first-run items on Sonnet 5.5 ≈ a dollar or
+Costs real API money (scoring ~600 first-run items on Sonnet 5.6 ≈ a dollar or
 two, much less on a steady-state day) and advances no prod state.
 """
 
@@ -47,11 +47,11 @@ os.environ["MANIFOLD_ENABLED"] = "false"
 os.environ["MAILGUN_API_KEY"] = ""
 os.environ["MAILGUN_DOMAIN"] = ""
 os.environ.setdefault("AI_SCORING_MODEL",
-                      os.environ.get("LAB_SCORING_MODEL", "claude-sonnet-5-5"))
+                      os.environ.get("LAB_SCORING_MODEL", "claude-sonnet-5-6"))
 os.environ.setdefault("AI_ASSEMBLY_MODEL",
-                      os.environ.get("LAB_ASSEMBLY_MODEL", "claude-fable-5-2"))
+                      os.environ.get("LAB_ASSEMBLY_MODEL", "claude-opus-5-6"))
 os.environ.setdefault("AI_SEARCH_MODEL",
-                      os.environ.get("LAB_SEARCH_MODEL", "claude-sonnet-5-5"))
+                      os.environ.get("LAB_SEARCH_MODEL", "claude-sonnet-5-6"))
 os.environ.setdefault("AI_ASSEMBLY_WEB_SEARCH", "1")
 os.environ.setdefault("AI_SCORING_USE_BATCH", "true")
 os.environ.setdefault("FIRST_RUN_LOOKBACK_DAYS",

@@ -1356,7 +1356,7 @@ def _msg(text, stop="end_turn"):
 
 
 async def test_the_read_is_one_untooled_call_on_its_model_and_effort(monkeypatch):
-    monkeypatch.setattr(config, "FUNDING_READ_MODEL", "claude-sonnet-5-5")
+    monkeypatch.setattr(config, "FUNDING_READ_MODEL", "claude-sonnet-5-6")
     monkeypatch.setattr(config, "FUNDING_READ_EFFORT", "medium")
     prov = ClaudeProvider(api_key="sk-ant-test")
     prov._create_checked = AsyncMock(return_value=_msg(json.dumps(_answer("Org"))))
@@ -1367,7 +1367,7 @@ async def test_the_read_is_one_untooled_call_on_its_model_and_effort(monkeypatch
         [(oid, "Earlier Fellowship", "Earlier Org")], date(2027, 1, 20))
     assert out == _answer("Org")
     kw = prov._create_checked.await_args.kwargs
-    assert kw["model"] == "claude-sonnet-5-5" and "tools" not in kw
+    assert kw["model"] == "claude-sonnet-5-6" and "tools" not in kw
     assert kw["output_config"] == {"effort": "medium"}
     assert kw["system"][0]["text"] == prompts.FUNDING_READ_SYSTEM_PROMPT
     user = kw["messages"][0]["content"]
@@ -1828,7 +1828,7 @@ async def test_a_row_recheck_refused_is_repaired_too(session, web, knobs):
 
 
 async def test_the_repair_turn_is_the_same_conversation_once_more(monkeypatch):
-    monkeypatch.setattr(config, "FUNDING_READ_MODEL", "claude-sonnet-5-5")
+    monkeypatch.setattr(config, "FUNDING_READ_MODEL", "claude-sonnet-5-6")
     prov = ClaudeProvider(api_key="sk-ant-test")
     good = _answer("Org", funder="Org")
     prov._create_checked = AsyncMock(return_value=_msg(json.dumps(good)))

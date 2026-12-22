@@ -67,15 +67,30 @@ MCP_PATH = "/mcp"
 SERVER_NAME = "integuide-ai-news"
 SERVER_VERSION = "1.0.0"
 
+# What these tools are for, in one line: it opens the instructions and is the
+# server's description. It leads with what a user can find out and names the
+# kinds of news covered, not the publication: a client that defers tools shows
+# its model little more than a line like this, and there the wording decides
+# whether a question about AI news reaches us (docs/mcp.md, "The first line").
+PURPOSE = (
+    "Find out what's happening in AI, now or on any date since mid-2026: model "
+    "releases, research, companies, policy and safety, with links to the sources."
+)
+
+# OpenAI asks that the first 512 characters stand alone (its custom MCP server
+# guide, read 2026-12-22), so what the tools are, and aren't, comes before which
+# one to call.
 INSTRUCTIONS = (
-    "Integuide AI News is a daily digest of the most important AI developments, "
-    "with an archive of every edition since mid-2026. For what's new, call "
-    "get_latest_edition. For when something happened or how a story developed, "
-    "use search_archive (section=\"releases\" for model launches); for a period, "
-    "list_editions; then get_edition for a full day. get_raw_feed is the "
-    "uncurated firehose: use it only for breadth or items too recent for the "
-    "digest. Cite the edition and source links you rely on. Integuide AI News is "
-    "assembled and edited by AI; the linked sources are authoritative."
+    f"{PURPOSE} The answers come from Integuide AI News, a curated daily digest "
+    "(one each morning, Sydney time) and its archive. Integuide AI News is "
+    "assembled and edited by AI; the linked sources are authoritative. It is a "
+    "selection, not all AI news: a search that finds nothing doesn't mean nothing "
+    "happened. Not for news outside AI, or for how to use or build with AI. "
+    "For what's new, call get_latest_edition. For when something happened or how a "
+    "story developed, use search_archive (section=\"releases\" for model launches); "
+    "for a period, list_editions; then get_edition for a full day. get_raw_feed is "
+    "the uncurated firehose: use it only for breadth or items too recent for the "
+    "digest. Cite the edition and source links you rely on."
 )
 
 # Calls per client address per minute. AI platforms call from shared egress
@@ -197,7 +212,7 @@ def build_server() -> Server:
         SERVER_NAME,
         version=SERVER_VERSION,
         title="Integuide AI News",
-        description="The Integuide AI News daily digest and its searchable archive.",
+        description=PURPOSE,
         instructions=INSTRUCTIONS,
         website_url=config.APP_BASE_URL,
         # The square tile, PNG first: the spec only requires clients to render
@@ -315,7 +330,7 @@ Integuide AI News is assembled and edited by AI, and each edition is sent to a p
 ## For AI assistants
 
 - [How to connect]({{base}}/connect): adding the server to ChatGPT, Claude, Claude Code and other MCP clients
-- [MCP server]({{base}}{MCP_PATH}): Streamable HTTP, no authentication. Tools: get_latest_edition, get_edition, list_editions, search_archive, get_raw_feed. ChatGPT can also subscribe to the `edition.published` event (MCP Events) to be told when a new edition is out.
+- [MCP server]({{base}}{MCP_PATH}): Streamable HTTP, no authentication. Find out what's happening in AI, now or on any date since mid-2026, with links to the sources. Tools: get_latest_edition, get_edition, list_editions, search_archive, get_raw_feed. ChatGPT can also subscribe to the `edition.published` event (MCP Events) to be told when a new edition is out.
 
 ## Read the digest
 
@@ -359,10 +374,10 @@ CONNECT_HTML = """
 <article class="card legal">
 <h1>Use Integuide AI News in your AI assistant</h1>
 <p>Ask ChatGPT, Claude or any assistant that supports the Model Context
-Protocol (MCP) about the AI news: today's edition, what happened on a given
-day or over a month, when a model was released, how a story developed. It
-answers from the digest and its archive, with links to every source. No
-account needed.</p>
+Protocol (MCP) what's happening in AI: what's new today, what happened on a
+given day or over a month, when a model was released, how a story developed.
+It answers from Integuide AI News and its archive, which starts in mid-2026,
+with links to every source. No account needed.</p>
 <p>Server address: <code>{base}/mcp</code></p>
 
 <h2>Add it</h2>

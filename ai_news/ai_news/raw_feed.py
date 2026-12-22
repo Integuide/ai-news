@@ -46,6 +46,7 @@ from ai_news.digest import (
 )
 from ai_news.models import Item, Subscriber, SubscriberList, SubscriberStatus
 from ai_news.monitoring import delivery_failed
+from ai_news.private_note import without_private_note
 from integuide.privacy import mask_email
 from ai_news.restore_hold import refuse_while_held
 
@@ -231,8 +232,8 @@ def display_title(item: Item) -> str:
 
 def _summary_snippet(item: Item) -> str:
     """One line of the item's summary (arXiv's preamble dropped),
-    word-truncated with an ellipsis."""
-    s = _ARXIV_PREAMBLE_RE.sub("", " ".join((item.summary or "").split()))
+    word-truncated with an ellipsis. A tip's private note never shows."""
+    s = _ARXIV_PREAMBLE_RE.sub("", " ".join(without_private_note(item.summary).split()))
     if len(s) <= _SUMMARY_CHARS:
         return s
     return s[:_SUMMARY_CHARS].rsplit(" ", 1)[0] + "…"

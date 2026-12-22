@@ -2432,7 +2432,7 @@ async def apply_feedback(
         {"item_id": str(it.id), "title": it.title, "url": it.url,
          "summary": it.summary or "", "source_name": it.effective_source_name,
          "score": it.relevance_score, "engagement": it.engagement,
-         "url_titled": is_url_titled(it)}
+         "url_titled": is_url_titled(it), "maintainer_pick": it.maintainer_pick}
         for it in candidates
     ]
     # The flagged Quick-Take pool — a reviewer-requested change of the quote

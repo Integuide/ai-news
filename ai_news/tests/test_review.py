@@ -2851,6 +2851,21 @@ class _CaptureProvider(StubProvider):
         return await super().revise(data, toolkit=toolkit)
 
 
+async def test_the_revise_prompt_knows_which_candidate_is_the_maintainers_tip(session):
+    """Only a tip's summary is cut around the maintainer's note at its end."""
+    issue, _ = await _assembled_issue(session, 1)
+    for url, pick in (("https://tip.example/a", True), ("https://feed.example/b", False)):
+        session.add(Item(url=url, title="T", summary="s", relevance_score=90, categories={},
+                         status=ItemStatus.SCORED, maintainer_pick=pick))
+    c = ReviewComment(issue_id=issue.id, body="tighten item 1")
+    session.add(c)
+    await session.flush()
+    provider = _CaptureProvider()
+    await review.apply_feedback(session, issue, provider, [c])
+    assert {x["url"]: x["maintainer_pick"] for x in provider.seen.candidates} == {
+        "https://tip.example/a": True, "https://feed.example/b": False}
+
+
 async def test_apply_feedback_materializes_reply_x_links(session, monkeypatch):
     """An x.com status link in the reply is pre-fetched through the X API and
     becomes a quick_take-flagged candidate with the post's own text — the

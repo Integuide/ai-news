@@ -42,6 +42,7 @@ from ai_news.pipeline.itemops import (
 )
 from ai_news.enrich import is_lw_comment_url
 from ai_news.pipeline.media import CRITICAL_PATH_BUDGET_S, read_post_media
+from ai_news.private_note import without_private_note
 from ai_news.sources.base import strip_tracking_params
 from ai_news.sources.x import parse_status_url
 
@@ -1165,7 +1166,10 @@ def _quote_text(item: Item) -> str:
         text = _clean_lines(item.title)
         text = text.replace("“", "‘").replace("”", "’")
     else:
-        text = _clean_lines(item.summary)
+        # A stamped summary is the post's own words whole; any other may be a
+        # tip's, ending in a private note.
+        text = _clean_lines(item.summary if has_verbatim_quote(item)
+                            else without_private_note(item.summary))
         text = _TCO_TAIL_RE.sub("", text)
         # The HN adapter's summary carries its own traction line ("264 points,
         # 276 comments on Hacker News" — scorer context, our composed string,

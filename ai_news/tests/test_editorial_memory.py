@@ -529,7 +529,7 @@ async def test_distiller_call_sends_the_filled_prompt(monkeypatch):
 
     monkeypatch.setattr(config, "EDITORIAL_NOTES_MAX_CHARS", 2000)
     p = ClaudeProvider.__new__(ClaudeProvider)
-    p.editorial_notes_model = "claude-sonnet-5-5"
+    p.editorial_notes_model = "claude-sonnet-5-6"
     seen: list[str] = []
 
     async def complete(model, system, user, **kw):
@@ -652,6 +652,8 @@ def test_effort_config_is_model_gated():
     assert _effort_config("claude-sonnet-4-6", "high") == {"output_config": {"effort": "high"}}
     assert _effort_config("claude-sonnet-5", "xhigh") == {"output_config": {"effort": "xhigh"}}
     assert _effort_config("claude-sonnet-5-5", "high") == {"output_config": {"effort": "high"}}
+    assert _effort_config("claude-sonnet-5-6", "high") == {"output_config": {"effort": "high"}}
+    assert _effort_config("claude-opus-5-6", "xhigh") == {"output_config": {"effort": "xhigh"}}
     # Haiku 5.5 is the first Haiku with effort (default medium, so pin it).
     assert _effort_config("claude-haiku-5-5", "high") == {"output_config": {"effort": "high"}}
     # Haiku 4.5 / older Sonnet 400 on the param → omitted; empty/None → disabled.

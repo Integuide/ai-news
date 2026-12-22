@@ -1081,7 +1081,7 @@ async def test_the_script_call_is_one_no_tool_call_on_its_own_model_and_label(se
     script, rep = await p.audio_script(d)
     assert rep.ok and script.digest_id == d.id
     (call,) = p.calls
-    assert "tools" not in call and call["model"] == config.AUDIO_SCRIPT_MODEL == "claude-opus-5-5"
+    assert "tools" not in call and call["model"] == config.AUDIO_SCRIPT_MODEL == "claude-opus-5-6"
     assert call["output_config"] == {"effort": "high"}
     assert call["system"][0]["text"] == prompts.AUDIO_SCRIPT_SYSTEM_PROMPT
     assert ClaudeProvider.audio_script._usage_stage == "audio_script"

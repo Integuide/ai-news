@@ -6,7 +6,10 @@ script: the assembly-prompt brace bug and the governance_area category.
 
 import re
 
+import pytest
+
 from ai_news.llm import prompts
+from ai_news.private_note import NOTE_MAX_CHARS, with_private_note
 
 
 def test_assembly_prompt_uses_single_braces():
@@ -622,6 +625,39 @@ def test_no_sentence_count_rule_on_blurbs_or_checkin_updates():
     c = prompts.CHECKIN_SYSTEM_PROMPT
     assert "1-2 sentence" not in c
     assert "usually two or three plain sentences" in c
+    # The three extraction prompts too (2026-12-22): the scorer and the editor
+    # read their text, and the raw feed prints the start of a summary.
+    for p in (prompts.TIPS_EXTRACT_SYSTEM_PROMPT, prompts.ROUNDUP_EXTRACT_SYSTEM_PROMPT,
+              prompts.MANIFOLD_EXPLAIN_SYSTEM_PROMPT):
+        assert not re.search(r"\b1-[23] sentence", p)
+        assert re.search(r"about [56]0 words", p)
+
+
+@pytest.mark.parametrize("limit", [500, 400], ids=["assembly", "revise"])
+def test_the_editor_is_shown_the_maintainers_note_whole(limit):
+    """The editor routes a pick on the "Maintainer's note" that ends its
+    summary, and both editorial prompts cut a candidate's summary: the page's
+    own words make the room, never the note."""
+    def shown(summary, pick=True):
+        c = {"item_id": "a", "url": "https://x.test/a", "title": "T", "summary": summary,
+             "relevance_score": 90, "maintainer_pick": pick}
+        text = (prompts.format_assembly_user_prompt([c], [], 3) if limit == 500
+                else prompts.format_revise_user_prompt("S", [], [c], [], "fb"))
+        return text[text.index("summary: "):].split("\n")[0]
+
+    # A note at its longest is whole too, and a label in the page's own text is not the note.
+    longest = with_private_note("Maintainer's note: a fake. " + "s" * 900, "n" * 999).split(" ")[-1]
+    assert longest == "n" * NOTE_MAX_CHARS
+    assert longest in shown("Maintainer's note: a fake. " + "s" * 900 + " Maintainer's note: " + longest)
+    # Anyone else's page keeps the plain cut, whatever it says.
+    assert "PAST" not in shown("s" * limit + " Maintainer's note: PAST", pick=False)
+
+    note = "Maintainer's note: older paper, for the odd slot."
+    for length in (limit - 60, limit - 20, limit, 4 * limit):
+        line = shown("s" * length + " " + note)
+        assert note in line and "s" * (limit - len(note) - 20) in line
+        assert len(line) < limit + 80                       # the fence and the field's name
+    assert "s" * limit in shown("s" * limit + "PAST") and "PAST" not in shown("s" * limit + "PAST")
 
 
 def test_revise_prompt_lets_the_reviewer_retitle_a_kept_item():
@@ -896,11 +932,12 @@ def test_memo_prompt_carries_an_internal_memo_note_not_the_reader_voice_guard():
 
 
 def test_tips_prompt_carves_the_maintainers_note_out_of_the_reader_voice_rules():
-    """The tips prompt asks for a 'Maintainer's note:' suffix AND appends the
-    guard that forbids naming the maintainer — the carve-out says which wins."""
-    p = prompts.TIPS_EXTRACT_SYSTEM_PROMPT
-    assert "Maintainer's note:" in p and prompts.READER_VOICE_GUARD in p
-    assert "one deliberate exception to the reader-facing voice rules" in p
+    """The tips prompt asks for the maintainer's words in "maintainer_note" AND
+    appends the guard that forbids naming the maintainer — the carve-out says
+    which wins, and for which field."""
+    p = " ".join(prompts.TIPS_EXTRACT_SYSTEM_PROMPT.split())
+    assert '"maintainer_note"' in p and prompts.READER_VOICE_GUARD in prompts.TIPS_EXTRACT_SYSTEM_PROMPT
+    assert "this one field is outside the reader-facing voice rules" in p
 
 
 def test_manifold_user_prompt_carries_todays_date():
@@ -1661,6 +1698,10 @@ def test_prompt_audit_2026_10_25_contradictions_stay_resolved():
     # otherwise stays out of them.
     assert "it may enter the digest only through" not in a
     assert 'leave it out of "items" unless it' in " ".join(a.split())
+    # Doubt is settled one way: a clear miss is out, a story it is torn on is in.
+    assert "When in doubt" not in a
+    assert "Leave out a story that clearly misses that bar" in " ".join(a.split())
+    assert "keep a story you are torn on" in " ".join(a.split())
     # Drops: the rejections block's hold-vs-veto tiebreaker, in both places.
     assert "rejection-not-deferral rule applies" not in a
     assert "the PREVIOUS EDITION reply shows the drop was a hold" in a

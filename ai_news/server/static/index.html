@@ -98,7 +98,7 @@
 
   /* ---- Coupon (the subscribe / feedback ads) ----------------------------- */
   .coupon{position:relative; background:var(--raised); border:2px solid var(--ink); padding:24px 26px 22px; margin:0;
-    text-align:center}
+    text-align:center; scroll-margin-top:24px /* a jump to #subscribe shows the whole box */}
   .coupon::before{content:""; position:absolute; inset:4px; border:1px solid var(--ink); pointer-events:none}
   .coupon-tag{font-family:var(--mono); font-size:10.5px; letter-spacing:.2em; text-transform:uppercase;
     color:var(--accent); font-weight:600; margin:0 0 4px}
@@ -206,11 +206,30 @@
     <p class="lede">We focus on capability advances, unexpected developments, and notable research from the perspective of trying to gauge the overall trajectory of AI and related policy.</p>
   </section>
 
-  <div class="orn reveal" style="--i:2"><i></i><i class="mid"></i><i></i></div>
+  <!-- The edition comes before the two forms (the maintainer, 2026-12-22). It
+       opens with its own divider, so both go when there is no edition yet. -->
+  <section id="today" class="today reveal" style="--i:2" hidden>
+    <div class="orn"><i></i><i class="mid"></i><i></i></div>
+    <p class="overline">Latest issue</p>
+    <p class="today-sub">The full edition, as it went out by email.</p>
+    <div class="card today-card">
+      <p class="meta" id="today-date"></p>
+      <h2 class="today-head" id="today-subject">Latest edition</h2>
+      <div id="today-body"></div>
+    </div>
+    <!-- The AI-generated disclosure, mirroring the archive's issue page. The
+         old <pre> got it for free (render_issue_text appends AI_CAVEAT to the
+         body); the HTML body is content-only, so this surface has to place it.
+         Kept in sync with ai_news.digest.AI_CAVEAT by a test. -->
+    <div class="caveat">Integuide AI News is assembled and edited by AI.</div>
+    <p class="today-foot"><a id="today-link" href="/archive">Read in the archive →</a></p>
+  </section>
+
+  <div class="orn reveal" style="--i:3"><i></i><i class="mid"></i><i></i></div>
 
   <!-- The id is an anchor: every other page's "Subscribe" link lands here
        (server/templates.SUBSCRIBE_HREF). -->
-  <div class="coupon reveal" id="subscribe" style="--i:3">
+  <div class="coupon reveal" id="subscribe" style="--i:4">
     <p class="coupon-tag">Subscribe by E-Mail</p>
     <h2>One email a day</h2>
     <form id="subscribe-form" autocomplete="on" novalidate>
@@ -231,9 +250,9 @@
     <p class="note">Unsubscribe anytime <span class="dot">·</span> or follow the <a href="/feed.xml">RSS feed</a></p>
   </div>
 
-  <div class="orn reveal" style="--i:4"><i></i><i class="mid"></i><i></i></div>
+  <div class="orn reveal" style="--i:5"><i></i><i class="mid"></i><i></i></div>
 
-  <div class="coupon reveal" id="contact" style="--i:5">
+  <div class="coupon reveal" id="contact" style="--i:6">
     <p class="coupon-tag">To the Editor</p>
     <h2>Send us sources or feedback</h2>
     <p class="sub">Missing a source? Spotted an error? Please tell me!</p>
@@ -258,23 +277,6 @@
     <div id="contact-msg" class="msg" role="status" aria-live="polite"></div>
     <p class="note">You can also just reply to any digest email.</p>
   </div>
-
-  <section id="today" class="today" hidden>
-    <div class="orn"><i></i><i class="mid"></i><i></i></div>
-    <p class="overline">Latest issue</p>
-    <p class="today-sub">The full edition, as it went out by email.</p>
-    <div class="card today-card">
-      <p class="meta" id="today-date"></p>
-      <h2 class="today-head" id="today-subject">Latest edition</h2>
-      <div id="today-body"></div>
-    </div>
-    <!-- The AI-generated disclosure, mirroring the archive's issue page. The
-         old <pre> got it for free (render_issue_text appends AI_CAVEAT to the
-         body); the HTML body is content-only, so this surface has to place it.
-         Kept in sync with ai_news.digest.AI_CAVEAT by a test. -->
-    <div class="caveat">Integuide AI News is assembled and edited by AI.</div>
-    <p class="today-foot"><a id="today-link" href="/archive">Read in the archive →</a></p>
-  </section>
 
   <footer class="reveal" style="--i:7">
     <hr class="rule hair">

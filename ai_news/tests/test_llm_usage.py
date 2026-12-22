@@ -55,6 +55,15 @@ def test_rates_prefix_matching():
     assert pricing.rates_for("claude-opus-5").input == 5.0
     # A dated snapshot id resolves through the Opus 5.5 key, not Opus 5's.
     assert pricing.rates_for("claude-opus-5-5-20260930") == opus55
+    # Opus 5.6 has a row of its own at the same rates (model page, read
+    # 2026-12-22). Checked against the table's keys as well: without the row
+    # it would resolve, at Opus 5's rates, and nothing would error.
+    assert "claude-opus-5-6" in pricing._RATES
+    assert pricing.rates_for("claude-opus-5-6") == opus55
+    assert pricing.compute_cost_usd(
+        "claude-opus-5-6", input_tokens=1_000_000, output_tokens=1_000_000,
+        cache_read_tokens=1_000_000, cache_write_tokens=1_000_000,
+    ) == pytest.approx(4 + 20 + 0.20 + 5)
     # Longest prefix wins: opus 4.1 (legacy pricing) over the opus-4 tier.
     assert pricing.rates_for("claude-opus-4-1").input == 15.0
     # Dated full ids resolve through the prefix.
@@ -87,6 +96,13 @@ def test_sonnet5_is_flat_two_ten_on_every_date():
         "claude-sonnet-5-5", cache_read_tokens=1_000_000) == pytest.approx(0.10)
     assert pricing.compute_cost_usd(
         "claude-sonnet-5", cache_read_tokens=1_000_000) == pytest.approx(0.20)
+    # Sonnet 5.6: a row of its own at Sonnet 5.5's rates (model page, read
+    # 2026-12-22), or its cache reads would price at Sonnet 5's, double.
+    assert "claude-sonnet-5-6" in pricing._RATES
+    assert pricing.compute_cost_usd(
+        "claude-sonnet-5-6", input_tokens=1_000_000, output_tokens=1_000_000,
+        cache_read_tokens=1_000_000, cache_write_tokens=1_000_000,
+    ) == pytest.approx(2 + 10 + 0.10 + 2.50)
     # Sonnet 4.x stays on the $3/$15 tier — the longest prefix must not be
     # "claude-sonnet-5" for a "claude-sonnet-4-6" id.
     assert pricing.rates_for("claude-sonnet-4-6").input == 3.0
@@ -97,7 +113,7 @@ def test_every_configured_model_prices_at_a_real_tier():
     never the unknown-model fallback (a top-tier overestimate that would
     inflate the dashboard) and never $0."""
     models = {config.MODEL_HAIKU, config.MODEL_SONNET, config.MODEL_OPUS,
-              config.MODEL_FABLE, config.MODEL_EDITORIAL, config.MODEL_OPUS_5_5}
+              config.MODEL_FABLE, config.MODEL_EDITORIAL, config.AUDIO_SCRIPT_MODEL}
     models |= {
         config._default_model_for_stage(stage)
         for stage in ("scoring", "assembly", "search")

@@ -1122,7 +1122,7 @@ async def test_write_checkin_attaches_toolkit(monkeypatch):
 async def test_write_checkin_pins_its_effort(monkeypatch):
     """The check-in writer pins its effort like assembly and revise, so a
     model swap or a rollback never changes the depth: the API defaults differ
-    (Fable 5.2 "high", Opus 5.5 "medium"), and an unpinned call would quietly
+    (Fable 5.2 "high", Opus 5.6 "medium"), and an unpinned call would quietly
     think less on the lower one. A model without the parameter (Haiku 4.5)
     gets none — it 400s."""
     monkeypatch.setattr(config, "CHECKIN_EFFORT", "high")

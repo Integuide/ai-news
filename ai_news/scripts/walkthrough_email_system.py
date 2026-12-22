@@ -499,7 +499,7 @@ class WalkthroughEditor(StubProvider):
     async def distill_editorial_notes(self, replies, *, window_days):
         """Stand in for the live distillation (the stub returns no memo).
 
-        The real ClaudeProvider asks the search/scoring-tier model (Sonnet 5.5
+        The real ClaudeProvider asks the search/scoring-tier model (Sonnet 5.6
         in prod) to extract DURABLE standing preferences from the reviewer's
         recent replies; offline we return a fixed, plausible
         memo so the cross-day-memory trace (PART 3b) and the assembly/revise
@@ -1146,7 +1146,7 @@ branch to the pipeline, add its example here or say why not.
             ["REVIEW_EMAIL", config.REVIEW_EMAIL, "who the preview goes to"],
             ["SCORING_MODEL", config.SCORING_MODEL, "model for scoring (env-aware)"],
             ["ASSEMBLY_MODEL", config.ASSEMBLY_MODEL, "model for assembly/revise"],
-            ["EDITORIAL_NOTES_MODEL", config.EDITORIAL_NOTES_MODEL, "distils standing notes (Sonnet 5.5 in prod)"],
+            ["EDITORIAL_NOTES_MODEL", config.EDITORIAL_NOTES_MODEL, "distils standing notes (Sonnet 5.6 in prod)"],
             ["EDITORIAL_NOTES_WINDOW_DAYS", config.EDITORIAL_NOTES_WINDOW_DAYS, "reply window for the memo (PART 3b)"],
             ["ASSEMBLY_EFFORT", repr(config.ASSEMBLY_EFFORT), "reasoning effort for assembly (model-gated)"],
             ["REVISE_EFFORT", repr(config.REVISE_EFFORT), "reasoning effort for revise (model-gated)"],
@@ -1205,7 +1205,7 @@ fences appear in the user prompts in PARTs 3, 4 and 6.
     block(prompts.revise_system_prompt(
         config.BLURB_MAX_INLINE_LINKS, config.VIBES_MAX_INLINE_LINKS))
 
-    subsection("Editorial-notes distillation SYSTEM prompt (Sonnet 5.5 in prod; standing prefs from replies)")
+    subsection("Editorial-notes distillation SYSTEM prompt (Sonnet 5.6 in prod; standing prefs from replies)")
     note("Distils the maintainer's recent review replies into a STANDING-PREFERENCES "
          "memo (durable prefs only; one-off edits discarded). The memo is fed back, "
          "trusted/unfenced, into BOTH assembly and revise — see PART 3b.")
@@ -1229,7 +1229,7 @@ fences appear in the user prompts in PARTs 3, 4 and 6.
     block(prompts.vibes_system_prompt(config.VIBES_MAX_INLINE_LINKS))
 
     subsection("Delegated-research SYSTEM prompt (the editors' spawned Sonnet researcher)")
-    note("Backs the delegate_research client tool (PART 1b): the Fable editor hands one "
+    note("Backs the delegate_research client tool (PART 1b): the editor hands one "
          "specific question to a search-tier call with live web search; the findings + "
          "source URLs come back as a tool_result.")
     block(prompts.DELEGATE_RESEARCH_SYSTEM_PROMPT)
@@ -1258,7 +1258,7 @@ editor receives — built by the same helpers ClaudeProvider.assemble uses.
     label("AI_ASSEMBLY_WEB_SEARCH_MAX_USES", str(config.ASSEMBLY_WEB_SEARCH_MAX_USES))
     label("AI_ASSEMBLY_WEB_FETCH_MAX_USES", f"{config.ASSEMBLY_WEB_FETCH_MAX_USES}  (0 = fetch off)")
     label("ASSEMBLY_MODEL (this process)", f"{config.ASSEMBLY_MODEL}  "
-          "(Fable 5.2 in every environment unless AI_ASSEMBLY_MODEL pins another)")
+          "(Opus 5.6 in every environment unless AI_ASSEMBLY_MODEL pins another)")
 
     subsection("Search addendum — appended to the assembly SYSTEM prompt when search is on")
     block(prompts.ASSEMBLY_EDITOR_SEARCH_ADDENDUM.replace("{max_new}", str(config.ASSEMBLY_MAX_NEW_ITEMS)))
@@ -1269,12 +1269,12 @@ editor receives — built by the same helpers ClaudeProvider.assemble uses.
     subsection("Tool list by model (real _web_search_tool / _web_fetch_tool)")
     note("""
 web_fetch is version- and model-gated exactly like web_search: the dynamic
-revision (web_fetch_20260209) attaches on Fable / Opus-4.6+ / Sonnet 5 / 5.5 / 4.6 /
+revision (web_fetch_20260209) attaches on Fable / Opus-4.6+ / Sonnet 5 to 5.6 / 4.6 /
 Haiku 5.5, and NOTHING attaches on Haiku 4.5 — so a run pinned to it simply
 lacks fetch rather than 400-ing on an unsupported tool type.
 """)
     rows = []
-    for model in (config.MODEL_EDITORIAL, config.MODEL_OPUS_5_5, "claude-opus-4-8",
+    for model in (config.MODEL_EDITORIAL, config.MODEL_FABLE, "claude-opus-4-8",
                   config.MODEL_SONNET, config.MODEL_HAIKU, "claude-haiku-4-5-20251001"):
         ws = _web_search_tool(model, config.ASSEMBLY_WEB_SEARCH_MAX_USES)
         wf = _web_fetch_tool(model, config.ASSEMBLY_WEB_FETCH_MAX_USES)
@@ -1383,7 +1383,7 @@ container AND stay on Opus rather than bouncing to Fable.
     # --- The CLIENT-SIDE editor tools (archive toolkit + delegate_research) ---
     subsection("The editors' CLIENT-SIDE tools — the archive toolkit + delegate_research")
     note("""
-Beyond the server-side web tools, both Fable editorial calls (assembly + revise)
+Beyond the server-side web tools, both editorial calls (assembly + revise)
 and the check-in writer carry CLIENT-SIDE tools, executed in-process by
 provider._run_tool_loop against our own DB: the model asks, we run the lookup,
 the result goes back as a tool_result. Assembly carries them only on its
@@ -1968,7 +1968,7 @@ Village row shows the other side — fun but unflagged, so it's simply DROPPED.
     _scoring_user = prompts.format_scoring_user_prompt(payload)
     block(_scoring_user)
     capture("scoring", system=prompts.SCORING_SYSTEM_PROMPT, user=_scoring_user,
-            model=config.SCORING_MODEL, effort=None)
+            model=config.SCORING_MODEL, effort=config.SEARCH_TIER_EFFORT)
 
     # Run the REAL scoring stage.
     subsection(f"Stage 3b — score_new_items() with the {provider.name} provider")
@@ -2023,7 +2023,7 @@ Two trusted internal blocks carry yesterday into today's editor (editorial_memor
 so a one-shot reply persists instead of being applied once and forgotten:
   1. PREVIOUS EDITION — what we drafted, the maintainer's reply, what we published.
      Fed to ASSEMBLY only, so it can follow developing stories.
-  2. STANDING EDITORIAL NOTES — durable preferences distilled (Sonnet 5.5 in prod) from the
+  2. STANDING EDITORIAL NOTES — durable preferences distilled (Sonnet 5.6 in prod) from the
      last EDITORIAL_NOTES_WINDOW_DAYS of replies; one-off edits discarded. Fed to BOTH
      assembly AND revise, and stored on Issue.editorial_memo.
 Both are unfenced (our own data + the authenticated reviewer channel); the previous-
@@ -2054,7 +2054,7 @@ blocks genuinely feed the REAL assemble_issue() in PART 4.
     _memo_user = prompts.format_editorial_notes_user_prompt(replies, config.EDITORIAL_NOTES_WINDOW_DAYS)
     block(_memo_user)
     capture("editorial_memo", system=prompts.editorial_notes_system_prompt(), user=_memo_user,
-            model=config.EDITORIAL_NOTES_MODEL)
+            model=config.EDITORIAL_NOTES_MODEL, effort=config.SEARCH_TIER_EFFORT)
 
     subsection("Stage 3b-iii — distill_recent_feedback() → the STANDING EDITORIAL NOTES memo")
     memo = await distill_recent_feedback(session, provider)
@@ -2076,9 +2076,9 @@ blocks genuinely feed the REAL assemble_issue() in PART 4.
          "and carries through _create_checked's Opus failover.")
     rows = []
     for label_name, model in (
-        ("Fable 5.2 (prod assembly/revise/check-ins/Vibes)", config.MODEL_EDITORIAL),
-        ("Opus 5.5 (the rollback pin)", config.MODEL_OPUS_5_5),
-        ("Sonnet 5.5 (prod scoring/search)", config.MODEL_SONNET),
+        ("Opus 5.6 (prod assembly/revise/check-ins/Vibes)", config.MODEL_EDITORIAL),
+        ("Fable 5.2 (the rollback pin)", config.MODEL_FABLE),
+        ("Sonnet 5.6 (prod scoring/search)", config.MODEL_SONNET),
         ("Opus 4.8 (prod fallback)", config.MODEL_OPUS),
         ("Haiku 5.5 (an AI_*_MODEL override)", config.MODEL_HAIKU),
         ("Haiku 4.5 (legacy)", "claude-haiku-4-5-20251001"),

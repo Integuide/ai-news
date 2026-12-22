@@ -169,17 +169,18 @@ ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
 # prompt, 5x above (see llm/pricing.py); thinks by default, effort default
 # medium, refusals with no server-side fallback.
 MODEL_HAIKU = "claude-haiku-5-5"
-# Sonnet 5.5 (2026-09-29): the successor to claude-sonnet-5 at the same
-# $2/$10, with cache reads at half its price ($0.10, 0.05x, against $0.20:
-# llm/pricing.py), for the search/scoring tier and the Luna fallback. Its
-# breaking changes are no-ops here, as for Fable 5.2 below: we never send
-# thinking "disabled" or force tool_choice (only ``none``), and the
-# ``claude-sonnet-5`` prefix gates (128K output, effort, the 20260209 web
-# tools) and pricing rows cover it. The tier pins no effort, so it runs the
-# API default (``high``, recalibrated from Sonnet 5); its classifiers add
-# frontier_llm and general_harms, and a refusal still fails over to
+# Sonnet 5.6 (2026-12-22): Sonnet 5.5's successor at its price in every
+# column ($2/$10, cache reads $0.10: llm/pricing.py), for the search/scoring
+# tier, the funding and picture reads and the Luna fallback. Its breaking
+# changes are no-ops here, as for Fable 5.2 below: we never send a
+# ``thinking`` field, force tool_choice (only ``none``), or send a schema, and
+# the ``claude-sonnet-5`` prefix gates (128K output, effort, the 20260209 web
+# tools) cover it. What did change: its API default effort is ``medium``
+# where 5.5's was ``high``, so the tier states its own (SEARCH_TIER_EFFORT);
+# the prefix check Fable 5.2 brought applies to it too; and its classifiers
+# decline more (bio, cryptanalysis), each a failover to
 # ASSEMBLY_FALLBACK_MODEL.
-MODEL_SONNET = "claude-sonnet-5-5"
+MODEL_SONNET = "claude-sonnet-5-6"
 MODEL_OPUS = "claude-opus-4-8"
 # Fable 5.2 (2026-11-10): Fable 5.1's successor at a lower price ($8/$40
 # against $10/$50, cache reads $0.20 against $0.25 — llm/pricing.py).
@@ -194,18 +195,23 @@ MODEL_OPUS = "claude-opus-4-8"
 # frozen per call and only appends; keep it that way (a paused turn's earlier
 # segments are part of the history too — ``_create_checked`` stitches them in).
 MODEL_FABLE = "claude-fable-5-2"
-# Opus 5.5: the editorial tier from 2026-09-23 to 2026-11-10 ($4/$20, cache
-# reads $0.20), and the rollback target since — still priced and gate-tested.
-# Its API default effort is ``medium`` (Fable's is ``high``); every editorial
-# call pins its own, so a rollback does not change the depth.
-MODEL_OPUS_5_5 = "claude-opus-5-5"
+# Opus 5.6 (2026-12-22): the editorial tier and the podcast's script (its own
+# knob, AUDIO_SCRIPT_MODEL). Opus 5.5's successor at its price
+# ($4/$20, cache reads $0.20: half Fable 5.2's on input, output and writes,
+# equal on reads). Its API default effort is ``medium`` (Fable's is ``high``);
+# every editorial call states its own, so the move did not change the depth.
+# The prefix check binds it as it does Fable 5.2 above. Its classifiers decline
+# more than Opus 5.5's on LLM-pretraining research, biology and cryptography,
+# all of which we report on: a declined call goes to ASSEMBLY_FALLBACK_MODEL.
+MODEL_OPUS_5_6 = "claude-opus-5-6"
 # The editorial tier — assembly, revise, the check-in writer, Claude's Vibes.
-# Fable 5.2 since 2026-11-10 (the maintainer's decision; the per-stage $/month
-# arithmetic is in docs/editorial.md, "LLM models and Fable handling"). A
-# refusal or an outage fails over to ASSEMBLY_FALLBACK_MODEL (Opus 4.8). Roll
-# back with AI_ASSEMBLY_MODEL=claude-opus-5-5 (revise follows assembly), and
-# AI_CHECKIN_MODEL / AI_VIBES_MODEL likewise.
-MODEL_EDITORIAL = MODEL_FABLE
+# Opus 5.6 since 2026-12-22, Fable 5.2 from 2026-11-10 until then (the per-stage
+# $/month arithmetic, and what to judge the move by, are in
+# docs/editorial.md, "LLM models and Fable handling"). A refusal or an outage
+# fails over to ASSEMBLY_FALLBACK_MODEL (Opus 4.8). Roll back with
+# AI_ASSEMBLY_MODEL=claude-fable-5-2 (revise and corrections follow assembly),
+# and AI_CHECKIN_MODEL / AI_VIBES_MODEL likewise.
+MODEL_EDITORIAL = MODEL_OPUS_5_6
 
 
 # One switch for a cheap run off production: when set, every Claude stage
@@ -221,13 +227,13 @@ def _default_model_for_stage(stage: str = "scoring") -> str:
     """Per-stage default model — the same in every environment.
 
     The **bulk / search** stages (scoring all ingested items, the web-search
-    scouts) run on **Sonnet 5.5** — near-Opus quality on these
+    scouts) run on **Sonnet 5.6** — near-Opus quality on these
     structured-judgement tasks at 0.4x the Opus token price (the launch
     "intro" $2/$10 became the standard price; the $3/$15 announced for
     2026-09-01 was cancelled — see llm/pricing.py), which is what matters on
     the token-heavy scout stage — while the **editorial** calls (assembly,
-    revise, the check-in writer, Vibes) run on ``MODEL_EDITORIAL`` (Fable 5.2
-    since 2026-11-10; Opus 5.5 before, Fable 5.1 before 2026-09-23): a few
+    revise, the check-in writer, Vibes) run on ``MODEL_EDITORIAL`` (Opus 5.6
+    since 2026-12-22; Fable 5.2 before, Opus 5.5 before 2026-11-10): a few
     judgement-heavy calls a day where quality matters more than the token
     price. Opus 4.8 stays as the
     refusal/outage fallback only (``ASSEMBLY_FALLBACK_MODEL``). The scouts and
@@ -239,12 +245,10 @@ def _default_model_for_stage(stage: str = "scoring") -> str:
     they run the production mix (maintainer's call), so a dry run shows what
     production would do. That is affordable because nothing runs it on a
     schedule: the staging droplet's pipeline timers are disabled and dev runs
-    are manual. Production's own ledger put a whole day (the run, its revise
-    and the podcast) at $18-28 in the week to 2026-12-05 on Fable 5.2, $21.64
-    on average; a dry run, with no revise or podcast, is about $15 of that, and
-    most of it is the editorial calls. ``AI_DEFAULT_MODEL`` (above) puts every
-    stage on one cheaper model to iterate cheaply. The suite never reaches a model (StubProvider, and
-    conftest nulls both API keys).
+    are manual. What one costs is in docs/editorial.md ("LLM models and Fable
+    handling"); most of it is the editorial calls. ``AI_DEFAULT_MODEL`` (above)
+    puts every stage on one cheaper model to iterate cheaply. The suite never
+    reaches a model (StubProvider, and conftest nulls both API keys).
     """
     if DEFAULT_MODEL_OVERRIDE:
         return DEFAULT_MODEL_OVERRIDE
@@ -259,8 +263,8 @@ SEARCH_MODEL = os.getenv("AI_SEARCH_MODEL", _default_model_for_stage("search"))
 # Where a refused synchronous LLM call retries — the editorial model's safety
 # classifiers can refuse a benign batch of AI-safety news (we report ON cyber/bio-risk
 # research daily), and Opus 4.8 predates those classifiers. It is one of the
-# two fallback targets Anthropic permits for Fable 5.2 (Opus 5 is the other).
-# Also unlike Fable, Opus 4.8 never needs the 30-day data-retention org
+# fallback targets Anthropic permits for Opus 5.6 (Opus 5 and 5.5 are the others).
+# Also unlike Opus 5.6 and Fable, Opus 4.8 never needs the 30-day data-retention org
 # setting. Named
 # for the editorial calls (the only stages on a refusal-capable model by
 # default), but it backs EVERY sync call routed
@@ -481,7 +485,7 @@ EDITOR_PICTURES_MAX = min(20, max(0, int(os.getenv("AI_EDITOR_PICTURES_MAX", "6"
 #   2. the previous SENT edition (draft → reply → published) fed to assembly so
 #      it can follow developing stories and see the effect of past feedback.
 # Distillation is a judgement call, so it runs on the search/scoring tier
-# (Sonnet 5.5) rather than the cheap
+# (Sonnet 5.6) rather than the cheap
 # default; override with AI_EDITORIAL_NOTES_MODEL.
 EDITORIAL_NOTES_MODEL = os.getenv(
     "AI_EDITORIAL_NOTES_MODEL", _default_model_for_stage("search")
@@ -514,15 +518,16 @@ EDITORIAL_NOTES_MAX_CHARS = max(
 # inside corrections.PASS_BUDGET_S (240 s). The cost case is in
 # docs/editorial.md#effort. Roll back with AI_ASSEMBLY_EFFORT=high and
 # AI_REVISE_EFFORT=high in the droplet's .env, no deploy. Pinned per call, not
-# left to the model: the API defaults differ (Fable 5.2 "high", Opus 5.5
-# "medium"), so a model swap or a rollback never changes the depth.
+# left to the model: the API defaults differ (Fable 5.2 "high", Opus 5.6
+# "medium"), so a model swap or a rollback never changes the depth. The
+# search/scoring tier states its own the same way (SEARCH_TIER_EFFORT, below).
 # It is applied only on models that accept output_config.effort
 # (Fable/Mythos, Opus 4.6+, Sonnet
 # 5 / 4.6, Haiku 5.5) and silently omitted on Haiku 4.5 / older Sonnet, which 400
 # on the parameter — see provider._effort_config. Empty string ("") disables
 # it (use the model's default depth).
 # "high" (check-ins, Vibes, corrections) was tuned on Fable 5.1 / Opus 5.5 and
-# is unmeasured on Fable 5.2 (levels are recalibrated per model);
+# is unmeasured on Fable 5.2 and Opus 5.6 (levels are recalibrated per model);
 # docs/editorial.md#effort has what "medium" could save and the cheapest test.
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 
@@ -549,6 +554,16 @@ REVISE_EFFORT = _effort_env("AI_REVISE_EFFORT", "xhigh")
 CHECKIN_EFFORT = _effort_env("AI_CHECKIN_EFFORT")
 VIBES_EFFORT = _effort_env("AI_VIBES_EFFORT")
 CORRECTION_EFFORT = _effort_env("AI_CORRECTION_EFFORT")
+# The search/scoring tier's Claude calls: tips, roundups, the editors'
+# researcher, Manifold, the memo, author-contact discovery and the approval
+# reader, plus scoring and the scouts when they run on Claude (the funding and
+# picture reads have knobs of their own). They sent no level until 2026-12-22
+# and so ran at Sonnet 5.5's API default, "high"; Sonnet 5.6's default is
+# "medium". Stated here, so the depth is ours and not the model's: "medium",
+# where a small test (3 searches a call; production allows 16) had Sonnet 5.6
+# reaching the same findings as at "high" for about what 5.5 cost, and "high"
+# costing about a third more (docs/editorial.md#effort).
+SEARCH_TIER_EFFORT = _effort_env("AI_SEARCH_TIER_EFFORT", "medium")
 # The correction call's read-only web tools (server-side search and fetch, a
 # few of each), so the editor applying a "Correction:" can check what the
 # request leaves open instead of only removing it. Small on purpose: the whole
@@ -613,15 +628,15 @@ CHECKIN_LOOKBACKS = _parse_checkin_lookbacks(os.getenv("AI_CHECKIN_LOOKBACKS"))
 # check-in on its own anniversary anyway, and a tolerance window would let two
 # consecutive editions check in on the SAME old edition across a publishing gap.
 CHECKIN_TOLERANCE_DAYS = max(0, int(os.getenv("AI_CHECKIN_TOLERANCE_DAYS", "0")))
-# The check-in writer's model — the editorial tier by default (Fable 5.2).
+# The check-in writer's model — the editorial tier by default (Opus 5.6).
 # Promoted from the search tier 2026-07-27: the call doubles as the hindsight
 # grader ("did our picks matter?"), the judgement that feeds the weekly retro,
 # so it should share the editor's standards. It is one tool loop a day, and a
 # second — so about double the cost — once the archive is six months old and
 # "Six Months On" starts (about 2026-12-14: the production template's
 # 2026-06-14 archive floor + 183 days); the stage's cost figures are in
-# docs/editorial.md, "LLM models and Fable handling". Back to Opus 5.5:
-# AI_CHECKIN_MODEL=claude-opus-5-5. A
+# docs/editorial.md, "LLM models and Fable handling". Back to Fable 5.2:
+# AI_CHECKIN_MODEL=claude-fable-5-2. A
 # refusal/outage on this call fails over to ASSEMBLY_FALLBACK_MODEL like every
 # sync call through _create_checked, and a total failure only omits the section.
 CHECKIN_MODEL = os.getenv("AI_CHECKIN_MODEL", _default_model_for_stage("assembly"))
@@ -684,10 +699,10 @@ BLURB_REVISE_MAX_INLINE_LINKS = max(
 # could not see its own recent columns. Off = no column (the section is
 # simply omitted, as on a day the writer declines).
 VIBES_ENABLED = _env_bool("AI_VIBES_ENABLED", True)
-# The editorial tier by default (Fable 5.2): it is the edition's one
+# The editorial tier by default (Opus 5.6): it is the edition's one
 # first-person voice, and one small call a day (cost figures:
-# docs/editorial.md, "LLM models and Fable handling"). Back to Opus 5.5:
-# AI_VIBES_MODEL=claude-opus-5-5.
+# docs/editorial.md, "LLM models and Fable handling"). Back to Fable 5.2:
+# AI_VIBES_MODEL=claude-fable-5-2.
 VIBES_MODEL = os.getenv("AI_VIBES_MODEL", _default_model_for_stage("assembly"))
 # The column's own research budget — no longer shared with the news work.
 # Sized for "check the thread you want to pull": who predicted this, the
@@ -848,8 +863,8 @@ FUNDING_SCOUT_DIRECTORIES = [
 # Model calls per run (a page read is one; its repair turn, when the grammar
 # refused the first answer, another): the feature's whole spend ceiling.
 # Measured 2026-12-07 on nine real pages: 2k to 10k tokens in
-# (the page excerpt, its links, the prompt) and a few hundred out at Sonnet
-# 5.5's $2/$10, about 1.5 cents a read, so 12 is about 18 cents a day at
+# (the page excerpt, its links, the prompt) and a few hundred out at Sonnet's
+# $2/$10, about 1.5 cents a read, so 12 is about 18 cents a day at
 # most; most days read far fewer. Rechecks of rows we hold are reads like any
 # other and come first (docs/funding.md, "Rechecks").
 FUNDING_MAX_READS = max(0, int(os.getenv("AI_FUNDING_MAX_READS", "12")))
@@ -885,12 +900,14 @@ FUNDING_STALE_DAYS = max(1, int(os.getenv("AI_FUNDING_STALE_DAYS", "45")))
 # again when it turns up after this long: how next year's round at the same
 # address is found, without re-reading it every day.
 FUNDING_LEAD_RETRY_DAYS = max(1, int(os.getenv("AI_FUNDING_LEAD_RETRY_DAYS", "30")))
-# The read's model: the search tier (Sonnet 5.5), no tools. Extraction against
+# The read's model: the search tier (Sonnet 5.6), no tools. Extraction against
 # text we fetched, checked in code, so it needs no editorial-tier judgement.
 FUNDING_READ_MODEL = os.getenv("AI_FUNDING_READ_MODEL", _default_model_for_stage("search"))
-# Its effort: "medium" is enough to pick the earliest deadline still ahead; our
-# code, not the model, finds the sentence that writes it out.
-FUNDING_READ_EFFORT = _effort_env("AI_FUNDING_READ_EFFORT", "medium")
+# Its effort: "low" is enough to pick the earliest deadline still ahead; our
+# code, not the model, finds the sentence that writes it out. ("medium" until
+# 2026-12-22, on Sonnet 5.5; on 5.6 "low" gave the same verdicts and deadlines
+# as "medium" on five pages, for about 15% less. Back: AI_FUNDING_READ_EFFORT.)
+FUNDING_READ_EFFORT = _effort_env("AI_FUNDING_READ_EFFORT", "low")
 # Page text the read's model sees: the head of the page plus windows around
 # deadline-looking words (about 6k tokens). The sentences are looked for in
 # the WHOLE fetched text, so a cut never hides one from the check.
@@ -1361,7 +1378,7 @@ BROWSER_TLS_FALLBACK = _env_bool("AI_BROWSER_TLS_FALLBACK", True)
 # it ships in code: a PR puts the portal's token in OPENAI_APPS_CHALLENGE_TOKEN
 # and the next deploy serves it, with no hand edit of the droplet's .env (a
 # root step, DEPLOY.md Part 13). An OPENAI_APPS_CHALLENGE env var still wins.
-OPENAI_APPS_CHALLENGE_TOKEN = ""
+OPENAI_APPS_CHALLENGE_TOKEN = "SDcA8QVkzUj8jOEJz0udNQuRw-Fj9DLbIF_W7UcXznk"
 OPENAI_APPS_CHALLENGE = (
     os.getenv("OPENAI_APPS_CHALLENGE") or OPENAI_APPS_CHALLENGE_TOKEN
 ).strip()
@@ -1481,7 +1498,7 @@ AUTHOR_NOTES_APPROVAL_MAX_AGE_HOURS = max(
 # (tests) the stub returns no reading and the parser decides anyway.
 AUTHOR_NOTES_LLM_APPROVAL = _env_bool("AUTHOR_NOTES_LLM_APPROVAL", True)
 # The model that reads it. A short judgement call over a handful of drafts, so
-# the search/scoring tier (Sonnet 5.5) —
+# the search/scoring tier (Sonnet 5.6) —
 # the editorial-notes precedent. Cents per reply; never batched (it is on the
 # maintainer's critical path).
 AUTHOR_NOTES_APPROVAL_MODEL = os.getenv(
@@ -1542,7 +1559,7 @@ ROUNDUP_EXTRACT_ENABLED = _env_bool("ROUNDUP_EXTRACT_ENABLED", True)
 # just in the prompt) — bounds a link-heavy weekly's dozens of one-liners.
 # The model lists them most substantive first, so the cap cuts the tail. What
 # it protects: every extract is scored, and those over the threshold join the
-# editor's candidate pool for two days, which Fable pays for on every
+# editor's candidate pool for two days, which the editors' model pays for on every
 # assembly and revise; and one issue can't bury a day's pool (Transformer
 # Weekly's 11-20 issue carried about 156 links). 20 until 2026-12-05, when
 # the selection audit (#1173) found Transformer filling exactly 20 of ~156
@@ -1727,8 +1744,8 @@ X_COST_PER_POST_USD = float(os.getenv("X_COST_PER_POST_USD", "0.005"))
 # videos and GIFs; before scoring, a model looks at each image once and writes
 # what it shows, which the scorer and both editors then read beside the post.
 # The model that looks. Chosen on 2026-12-18 by reading the same public chart
-# posts on Haiku 5.5 and Sonnet 5.5 (docs/ingestion.md#x-media has the
-# comparison and the cost); AI_DEFAULT_MODEL overrides it like every stage.
+# posts on Haiku 5.5 and Sonnet 5.5, and moved to Sonnet 5.6 with the tier on
+# 2026-12-22 (docs/ingestion.md#x-media has the comparison and the cost); AI_DEFAULT_MODEL overrides it like every stage.
 X_MEDIA_READ_MODEL = os.getenv(
     "AI_MEDIA_READ_MODEL", DEFAULT_MODEL_OVERRIDE or MODEL_SONNET)
 X_MEDIA_READ_EFFORT = _effort_env("AI_MEDIA_READ_EFFORT", "low")
@@ -1782,12 +1799,14 @@ AUDIO_DIR = os.getenv("AINEWS_AUDIO_DIR", "/var/lib/ainews/audio")
 # the block is dropped. The maintainer's switch, flipped after he has listened
 # to our own episodes beside the reader's (docs/audio.md, "Cutover").
 AUDIO_PUBLIC = _env_bool("AINEWS_AUDIO_PUBLIC", False)
-# The script writer. Opus 5.5 at ``high``, NOT the editorial tier: the prompt
-# was tuned by ear on this model over 26 episodes, and a model swap needs a
-# listen, not a diff. ~$0.18 an episode (the reader's measured median), so
-# about $5.50 a month. ``AI_DEFAULT_MODEL`` still moves it for a cheap run.
+# The script writer. Opus 5.6 at ``high`` since 2026-12-22 (the maintainer's
+# ask); Opus 5.5 before, on which the prompt was tuned by ear over 26 episodes.
+# Its own setting, not the editorial tier's. $0.28 to $0.33 an episode in
+# production on Opus 5.5, whose prices Opus 5.6 shares: $9 to $10 a month
+# (docs/audio.md, "Cost"). ``AI_DEFAULT_MODEL`` moves it for a cheap run.
+# Back: AI_AUDIO_SCRIPT_MODEL=claude-opus-5-5.
 AUDIO_SCRIPT_MODEL = os.getenv(
-    "AI_AUDIO_SCRIPT_MODEL", DEFAULT_MODEL_OVERRIDE or MODEL_OPUS_5_5)
+    "AI_AUDIO_SCRIPT_MODEL", DEFAULT_MODEL_OVERRIDE or MODEL_OPUS_5_6)
 AUDIO_SCRIPT_EFFORT = _effort_env("AI_AUDIO_SCRIPT_EFFORT")
 # The cost guard against a runaway script: one with more than this outside the
 # quick takes' quotes is a failed build, never a render. The quotes are read

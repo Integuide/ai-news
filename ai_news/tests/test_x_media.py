@@ -1014,7 +1014,7 @@ async def test_the_tool_loop_hands_back_pictures_with_the_cache_mark(monkeypatch
         SimpleNamespace(content=[SimpleNamespace(type="text", text="{}")],
                         stop_reason="end_turn"),
     ])
-    await prov._run_tool_loop(model="claude-sonnet-5-5", system="s", tools=kit.tools,
+    await prov._run_tool_loop(model="claude-sonnet-5-6", system="s", tools=kit.tools,
                               dispatch=kit.dispatch, max_turns=3,
                               messages=[{"role": "user", "content": "go"}])
     sent = prov.client.messages.create.call_args_list[1].kwargs["messages"][-1]["content"]

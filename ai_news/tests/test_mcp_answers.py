@@ -46,14 +46,15 @@ def archive(client):
 
 # --- the catalogue is frozen ---------------------------------------------------------
 
-# sha256 of the tools/list payload since 2026-11-15 (three descriptions and
-# one title changed before the ChatGPT plugin was submitted). Once the plugin
+# sha256 of the tools/list payload since 2026-12-22 (every title and description
+# reworded to open with the question it answers, before the ChatGPT plugin was
+# submitted). Once the plugin
 # is submitted, OpenAI rescans the live server daily and holds a plugin whose
 # tool names, titles, descriptions, annotations or schemas changed until it is
 # reviewed again, so a change to any of them is a decision, never a side
 # effect: from then on change this hash only together with a resubmission
 # (docs/mcp.md, integrations/README.md).
-CATALOGUE_SHA256 = "d64e50b9e854c94721495534c6acb32878cc6417cdc54528e24b25c9e1d94a9f"
+CATALOGUE_SHA256 = "90be3eb42fd6d0391066eda9faa9670e31ca430baf3f11e6b62e457283787ca3"
 
 
 def _catalogue_hash(tools) -> str:

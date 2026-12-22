@@ -33,6 +33,7 @@ from ai_news import config, funding
 from ai_news.models import ITEM_AUTHOR_MAX_LEN
 from ai_news.anomalies import note_anomaly
 from ai_news.llm import openrouter, pricing, prompts
+from ai_news.private_note import as_private_note, with_private_note, without_private_note
 from ai_news.sources import base as sources_base
 from ai_news.sources import x as x_source
 
@@ -43,7 +44,7 @@ _SCORING_BATCH = 12
 # Per-request wall-clock ceiling. Passing an explicit timeout also suppresses
 # the SDK's "large max_tokens without streaming" ValueError guard — we declare
 # the model's full output ceiling on every call (see _model_max_tokens), and the
-# daily cron can afford long turns (a Fable editorial pass with searches runs
+# daily cron can afford long turns (an editorial pass with searches runs
 # minutes). NOTE: that SDK guard exists because long non-streaming responses
 # can be dropped by idle proxies/LBs, not just client timeouts — if prod ever
 # shows sporadic mid-turn connection errors here, the fix is switching these
@@ -890,7 +891,9 @@ class TipExtract:
 
     ``submission_id`` ties it back to its TipSubmission row; the rest becomes
     the pre-scored Item the tips step creates (title/summary reach readers, so
-    the live extractor writes them under the reader-voice guard).
+    the live extractor writes them under the reader-voice guard). ``summary``
+    may end in the maintainer's note, which only the editor sees
+    (``ai_news/private_note.py``).
     """
 
     submission_id: str
@@ -998,7 +1001,7 @@ class SwingExplainInput:
 
 @dataclass
 class SwingExplanation:
-    reason: str  # 1-2 sentences; may be empty if nothing could be found
+    reason: str  # a short explanation; may be empty if nothing could be found
     sources: list[dict] = field(default_factory=list)  # [{"title", "url"}]
 
 
@@ -1990,12 +1993,13 @@ def _json_object_problem(resp) -> str | None:
     ``_extract_json`` — None when it does. The reason rides the tool loop's
     re-emit warning (see ``_extract_json`` on why it must).
 
-    A reply that stopped on ``max_tokens`` is a problem even when its text
-    parses: the answer was cut off, and what parses is whatever happened to be
-    complete at the cut (Sonnet 5.5 prompting guide, "Reasoning tasks with
-    JSON output")."""
-    if _cut_off(resp):
-        return "the reply stopped at max_tokens, so its JSON may be cut off"
+    A reply that did not finish (``_unfinished``: cut off at ``max_tokens``,
+    say) is a problem even when its text parses: what parses is whatever
+    happened to be complete when it stopped (Sonnet 5.5 prompting guide,
+    "Reasoning tasks with JSON output")."""
+    stop = _unfinished(resp)
+    if stop:
+        return f"the reply stopped at {stop}, so its JSON may be cut off"
     try:
         parsed = _extract_json(_joined_text(resp), want=dict)
     except ValueError as exc:
@@ -2032,13 +2036,27 @@ def _response_diagnostics(resp, *, excerpt: bool = False) -> str:
     return " ".join(parts)
 
 
-def _cut_off(resp) -> bool:
-    """Whether the reply stopped on ``max_tokens`` (see ``_reply_text``)."""
-    return getattr(resp, "stop_reason", None) == "max_tokens"
+# The stop reasons of a finished turn. ``tool_use`` is here for the tool loop's
+# one exit on it (a turn that asked for no tool we can run).
+_FINISHED_STOPS = frozenset({"end_turn", "stop_sequence", "tool_use"})
+
+
+def _unfinished(resp) -> str | None:
+    """The stop reason of a reply that did not finish its answer, else None
+    (see ``_reply_text``).
+
+    A list of the reasons that ARE an answer, not of those that aren't:
+    ``max_tokens`` was the only one checked until 2026-12-22, and the API has
+    since added others that come back as a normal 200 with text in it
+    (``model_context_window_exceeded``; ``schema_enforcement_failed`` on Opus
+    5.6 and Sonnet 5.6). A reason we have never seen counts as unfinished."""
+    stop = getattr(resp, "stop_reason", None)
+    return None if stop is None or stop in _FINISHED_STOPS else str(stop)
 
 
 def _reply_text(resp, where: str) -> str:
-    """The reply's text, or ``RuntimeError`` when it stopped on ``max_tokens``.
+    """The reply's text, or ``RuntimeError`` when it did not finish
+    (``_unfinished``: stopped at ``max_tokens``, say).
 
     For the calls that read a reply OUTSIDE the tool loop (which has its own
     one-shot re-ask, ``_json_object_problem``). A cut-off reply is a failure
@@ -2048,9 +2066,10 @@ def _reply_text(resp, where: str) -> str:
     JSON output"). Raising hands it to the caller's existing degrade or retry
     path, the same as any other failed call. The spend is already on the
     ledger: ``_create_checked`` notes usage before it returns."""
-    if _cut_off(resp):
+    stop = _unfinished(resp)
+    if stop:
         raise RuntimeError(
-            f"{where}: the reply stopped at max_tokens, so it is cut off "
+            f"{where}: the reply stopped at {stop}, so it is cut off "
             f"({_response_diagnostics(resp)})"
         )
     return _joined_text(resp)
@@ -2340,7 +2359,9 @@ def _deterministic_tip_extracts(
                 submission_id=str(s.get("id")),
                 url=url,
                 title=_tip_title_from_url(url),
-                summary=(s.get("body") or "").strip()[:500],
+                # The maintainer's own mail, not a description of the page:
+                # the editor may read it, a reader may not.
+                summary=as_private_note((s.get("body") or "").strip()[:500]),
                 source_name="",
             ))
     return out
@@ -2401,8 +2422,8 @@ _PROTECTED_MODEL_PREFIXES = ("claude-fable", "claude-mythos")
 
 # Model families on the 128K output ceiling; everything else (Sonnet 4.6,
 # Haiku 4.5) caps at 64K. Must track the model catalog — the API rejects a
-# max_tokens above the model's real limit. Sonnet 5 (and 5.5, which the
-# ``claude-sonnet-5`` prefix covers here and below) is on the 128K ceiling
+# max_tokens above the model's real limit. Sonnet 5 (and 5.5 and 5.6, which
+# the ``claude-sonnet-5`` prefix covers here and below) is on the 128K ceiling
 # (unlike Sonnet 4.6) and runs adaptive thinking by default, so it needs the
 # same full headroom as the Fable/Opus tier. Haiku 5.5 (``claude-haiku-5``)
 # likewise: 128K, thinking on by default (Models API, 2026-10-08).
@@ -2563,7 +2584,7 @@ def _cache_first_user_message(messages: list[dict]) -> list[dict]:
     it as plain input (1x) and request 2 then cache-WRITES it (1.25x) on the
     way to the moving breakpoint — 2.25x for a prefix that never changes.
     Marked here, request 1 writes it once and every later request reads it
-    (0.025x on Fable 5.2).
+    (0.05x on Opus 5.6).
 
     5-minute TTL, the default, on evidence: a read refreshes the entry, the
     clock runs from the START of each request, and in the 2026-11-10 proof
@@ -5163,7 +5184,7 @@ class ClaudeProvider(LLMProvider):
         self.assembly_model = config.ASSEMBLY_MODEL
         self.search_model = config.SEARCH_MODEL
         # Distils recent maintainer replies into a standing-preferences memo —
-        # a judgement call, so it runs on the search/scoring tier (Sonnet 5.5
+        # a judgement call, so it runs on the search/scoring tier (Sonnet 5.6
         # in prod).
         self.editorial_notes_model = config.EDITORIAL_NOTES_MODEL
         # The retrospective check-in writer — a research-and-write tool loop
@@ -5646,7 +5667,7 @@ class ClaudeProvider(LLMProvider):
         ``stop_reason="tool_use"``. Each pause: append the assistant content
         verbatim — the WHOLE turn, a resumed pause_turn's earlier segments
         included (``_create_checked`` stitches them in); thinking blocks must ride along
-        unmodified, and on Fable 5.2 every block is checked against the
+        unmodified, and on Opus 5.6 and Fable 5.2 every block is checked against the
         conversation before it, so ``system``, ``tools`` and the earlier
         messages never change inside a loop — run every requested tool via
         ``dispatch`` (a failure becomes an ``is_error`` tool_result, so one bad
@@ -5674,8 +5695,8 @@ class ClaudeProvider(LLMProvider):
           those pictures swapped for a line saying they were refused
           (``_drop_new_pictures``): one image the API will not take, or whose
           content the models refuse, would otherwise fail the whole call. Only the
-          newest user turn changes, which no request has carried, so Fable
-          5.2's prefix rule holds. The same request refused again without
+          newest user turn changes, which no request has carried, so the
+          models' prefix rule holds. The same request refused again without
           them was not refused for them, and propagates as before.
 
         ``pause_turn`` (a long server-side web_search turn parked by the API)
@@ -5730,8 +5751,8 @@ class ClaudeProvider(LLMProvider):
         mid-loop refusal/outage can switch models between turns, and the
         fallback is then sent the primary's thinking blocks. A model that
         can't read a block has it dropped by the API before the request runs
-        (unbilled, no error — Fable 5.2's blocks are readable only by Fable /
-        Mythos 5.2), so the fallback carries on without the primary's
+        (unbilled, no error; Opus 4.8 can't read the editors' blocks),
+        so the fallback carries on without the primary's
         reasoning; the history itself is never stripped here.
 
         ``expect_json_object=True`` (assembly / revise / check-in — every
@@ -5752,7 +5773,8 @@ class ClaudeProvider(LLMProvider):
         raises and its degrade path (stub / held revise / omitted section)
         takes over.
 
-        A reply that stopped on ``max_tokens`` is never the answer here: the
+        A reply that did not finish (``_unfinished``: stopped at
+        ``max_tokens``, say) is never the answer here: the
         final reply gets the re-ask; a re-emit that is cut off as well RAISES
         (the repair is spent, and the callers read the text, not
         ``stop_reason``); a cut-off recheck or tighten reply is dropped and
@@ -5905,9 +5927,9 @@ class ClaudeProvider(LLMProvider):
                     msgs, _LENGTH_REWRITE_PROMPT.format(lines="\n".join(complaints)),
                 )
                 try:
-                    # A rewrite cut off at max_tokens is no rewrite, even when
+                    # A rewrite that did not finish is no rewrite, even when
                     # what is left of it parses: keep the answer we hold.
-                    again = None if _cut_off(rewritten) else _extract_json(
+                    again = None if _unfinished(rewritten) else _extract_json(
                         _joined_text(rewritten), want=dict)
                 except ValueError:
                     again = None
@@ -5954,9 +5976,9 @@ class ClaudeProvider(LLMProvider):
                 )
                 again_resp, again_content = await _continue(msgs, prompt)
                 try:
-                    # Cut off at max_tokens = not the complete object, whatever
+                    # Unfinished = not the complete object, whatever
                     # parses: the original answer stands (logged below).
-                    again = None if _cut_off(again_resp) else _extract_json(
+                    again = None if _unfinished(again_resp) else _extract_json(
                         _joined_text(again_resp), want=dict)
                 except ValueError:
                     again = None
@@ -5996,7 +6018,7 @@ class ClaudeProvider(LLMProvider):
                 prompt = _ID_CHECK_PROMPT.format(lines="\n".join(complaints))
                 again_resp, again_content = await _continue(msgs, prompt)
                 try:
-                    again = None if _cut_off(again_resp) else _extract_json(
+                    again = None if _unfinished(again_resp) else _extract_json(
                         _joined_text(again_resp), want=dict)
                 except ValueError:
                     again = None
@@ -6033,14 +6055,15 @@ class ClaudeProvider(LLMProvider):
                 # One re-ask with _JSON_REEMIT_PROMPT: its response, and
                 # ``msgs`` with the question and its answer appended.
                 final_resp, reemitted = await _continue(msgs, _JSON_REEMIT_PROMPT)
-                if _cut_off(final_resp):
+                stop = _unfinished(final_resp)
+                if stop:
                     # The re-ask's answer was cut off. Returning it would let
                     # the caller parse what is left as the whole answer (the
                     # callers read the text, not stop_reason), so fail into
                     # their degrade paths: stub assembly, held revise, no
                     # check-in, no Vibes.
                     raise RuntimeError(
-                        "tool-loop re-emit stopped at max_tokens as well, so"
+                        f"tool-loop re-emit stopped at {stop} as well, so"
                         f" there is no complete answer ({_response_diagnostics(final_resp)})"
                     )
                 return final_resp, msgs + [
@@ -6152,12 +6175,12 @@ class ClaudeProvider(LLMProvider):
         ``output_config`` (effort) on the supporting models; the sync fallback
         carries it too, so a batch that rejects it still degrades correctly.
 
-        A reply that stopped on ``max_tokens`` raises (``_reply_text``) instead
+        A reply that did not finish raises (``_reply_text``) instead
         of being returned: every caller already degrades on an exception
         (scoring leaves the group NEW for the next run, assembly falls to the
         stub, the note-approval reading to the word-list parser, the memo to
         none), and a cut-off answer that happens to parse is not an answer.
-        A batch entry that stopped there counts as a failed entry
+        Such a batch entry counts as a failed entry
         (``_run_batch``), so this call re-runs it synchronously."""
         extra = extra or {}
         if use_batch:
@@ -6509,6 +6532,7 @@ class ClaudeProvider(LLMProvider):
             try:
                 texts.append(await self._complete(
                     self.scoring_model, prompts.SCORING_SYSTEM_PROMPT, user,
+                    extra=_effort_config(self.scoring_model, config.SEARCH_TIER_EFFORT),
                 ))
             except LLMAccountError:
                 # Not a transport blip to retry tomorrow: every remaining group
@@ -6545,8 +6569,8 @@ class ClaudeProvider(LLMProvider):
         """Submit requests as one Message Batch, await it, return {custom_id: text|None}.
 
         Raises on submit/poll failure (callers fall back to synchronous); a
-        per-request failure inside the batch — a reply cut off at
-        ``max_tokens`` included — degrades to None for that custom_id,
+        per-request failure inside the batch — a reply that did not finish
+        (``_unfinished``) included — degrades to None for that custom_id,
         and a request the model refused (``stop_reason="refusal"``) to the
         ``_BATCH_REFUSED`` sentinel so the caller can retry it synchronously.
         If results streaming itself errors partway it is streamed again once
@@ -6629,13 +6653,14 @@ class ClaudeProvider(LLMProvider):
                     logger.warning("batch entry %s was refused by the model", entry.custom_id)
                     texts[entry.custom_id] = _BATCH_REFUSED
                     continue
-                if _cut_off(msg):
+                stop = _unfinished(msg)
+                if stop:
                     # Cut off: a failed entry like any other (None), never
                     # text. What is left of it can still parse, and a partial
                     # answer would be used as the whole one (see _reply_text).
                     logger.warning(
-                        "batch entry %s stopped at max_tokens; treating it as"
-                        " failed (%s)", entry.custom_id, _response_diagnostics(msg),
+                        "batch entry %s stopped at %s; treating it as"
+                        " failed (%s)", entry.custom_id, stop, _response_diagnostics(msg),
                     )
                     texts[entry.custom_id] = None
                     continue
@@ -6730,6 +6755,7 @@ class ClaudeProvider(LLMProvider):
                 f"{_BATCH_ID_PREFIX}-{i}", self.scoring_model,
                 prompts.SCORING_SYSTEM_PROMPT,
                 prompts.format_scoring_user_prompt(self._score_payload(group)),
+                _effort_config(self.scoring_model, config.SEARCH_TIER_EFFORT),
             )
             for i, group in enumerate(groups)
         ]
@@ -6840,6 +6866,7 @@ class ClaudeProvider(LLMProvider):
                                         config.EDITOR_RESEARCH_WEB_SEARCH_MAX_USES)],
                 messages=[{"role": "user",
                            "content": prompts.format_delegate_research_user_prompt(question)}],
+                **_effort_config(self.search_model, config.SEARCH_TIER_EFFORT),
             )
         finally:
             _usage_stage.reset(stage_token)
@@ -6963,7 +6990,7 @@ class ClaudeProvider(LLMProvider):
             nonlocal dropped, lead_dropped
             dropped += 1
             # A junk entry / duplicate listing loses no story — the editor's
-            # subject is still right (CLAUDE.md: a duplicate listing leaves it).
+            # subject is still right (docs/editorial.md, "Subject grounding").
             if lost_story and len(items) < 2:
                 lead_dropped = True
             logger.warning("Assembly: dropping an editor-listed story — %s%s",
@@ -7307,6 +7334,7 @@ class ClaudeProvider(LLMProvider):
                 tools=[_web_search_tool(self.search_model, max_uses)],
                 messages=[{"role": "user", "content": user}],
                 loop_state=state,
+                **_effort_config(self.search_model, config.SEARCH_TIER_EFFORT),
             )
             rows = _scout_rows(_joined_text(resp))
             if rows is None and getattr(resp, "stop_reason", None) == "pause_turn":
@@ -7404,13 +7432,14 @@ class ClaudeProvider(LLMProvider):
                     " re-emit (%s)",
                     _response_diagnostics(resp, excerpt=True),
                 )
-                repair: dict = {"tool_choice": {"type": "none"}}
+                model = state.get("model") or self.search_model
+                repair: dict = {"tool_choice": {"type": "none"},
+                                **_effort_config(model, config.SEARCH_TIER_EFFORT)}
                 # state carries the last container _create_checked saw on any
                 # segment (including resp itself), so no getattr fallback.
                 container = state.get("container_id")
                 if container:
                     repair["container"] = container
-                model = state.get("model") or self.search_model
                 resp = await self._create_checked(
                     model=model,
                     system=system,
@@ -7707,6 +7736,7 @@ class ClaudeProvider(LLMProvider):
                 system=[{"type": "text", "text": prompts.TIPS_EXTRACT_SYSTEM_PROMPT,
                          "cache_control": _CACHE_CONTROL}],
                 messages=[{"role": "user", "content": user}],
+                **_effort_config(self.search_model, config.SEARCH_TIER_EFFORT),
             )
             if tools:
                 kwargs["tools"] = tools
@@ -7757,7 +7787,8 @@ class ClaudeProvider(LLMProvider):
                 submission_id=sid,
                 url=url,
                 title=(r.get("title") or "").strip()[:500] or _tip_title_from_url(url),
-                summary=(str(r.get("summary")) if r.get("summary") is not None else "").strip()[:2000],
+                summary=with_private_note(str(r.get("summary") or "").strip()[:2000],
+                                          str(r.get("maintainer_note") or "")),
                 source_name=(r.get("source_name") or "").strip()[:200],
             ))
         return out
@@ -7788,6 +7819,7 @@ class ClaudeProvider(LLMProvider):
             system=[{"type": "text", "text": prompts.ROUNDUP_EXTRACT_SYSTEM_PROMPT,
                      "cache_control": _CACHE_CONTROL}],
             messages=[{"role": "user", "content": user}],
+            **_effort_config(self.search_model, config.SEARCH_TIER_EFFORT),
         )
         if tools:
             kwargs["tools"] = tools
@@ -7836,6 +7868,7 @@ class ClaudeProvider(LLMProvider):
                          "cache_control": _CACHE_CONTROL}],
                 messages=[{"role": "user", "content": user}],
                 tools=tools,
+                **_effort_config(self.search_model, config.SEARCH_TIER_EFFORT),
             )
             parsed = _extract_json(_reply_text(resp, "author-contact discovery"), want=list)
             if not isinstance(parsed, list):
@@ -7941,6 +7974,8 @@ class ClaudeProvider(LLMProvider):
                 self.author_notes_approval_model,
                 prompts.NOTE_APPROVAL_SYSTEM_PROMPT,
                 prompts.format_note_approval_user_prompt(reply, notes),
+                extra=_effort_config(
+                    self.author_notes_approval_model, config.SEARCH_TIER_EFFORT),
             )
             parsed = _extract_json(text, want=dict)
             if not isinstance(parsed, dict):
@@ -8178,7 +8213,7 @@ class ClaudeProvider(LLMProvider):
                     ],
                     loop_state=state, **tighten,
                 )
-                rewritten = None if _cut_off(again) else _extract_json(
+                rewritten = None if _unfinished(again) else _extract_json(
                     _joined_text(again), want=dict)
             except Exception as exc:
                 logger.warning("correction tighten pass failed (%s); keeping the"
@@ -8199,9 +8234,8 @@ class ClaudeProvider(LLMProvider):
         """The spoken script for an edition's podcast episode.
 
         ONE synchronous no-tool call on ``config.AUDIO_SCRIPT_MODEL`` (Opus
-        5.5 at ``high``: the model the prompt was tuned on by ear, not the
-        editorial tier), over the edition as published with its links taken
-        out. The reply is checked by ``audio.script.validate``: a script that
+        5.6 at ``high``, its own setting, not the editorial tier's), over the
+        edition as published with its links taken out. The reply is checked by ``audio.script.validate``: a script that
         fails goes back to the writer ONCE with the report, as a continuation
         that replays the reply's content whole on the model that produced it
         and only appends (the prefix-check rule). Returns the last script and
@@ -8249,7 +8283,7 @@ class ClaudeProvider(LLMProvider):
         """Distil recent maintainer replies into a standing-preferences memo.
 
         A plain (non-batched, no-tool) completion on the editorial-notes model
-        (the search/scoring tier — Sonnet 5.5 in prod). Best-effort: any failure
+        (the search/scoring tier — Sonnet 5.6 in prod). Best-effort: any failure
         returns "" so the daily run proceeds without a memo rather than
         aborting assembly."""
         replies = [r for r in (replies or []) if r and r.strip()]
@@ -8259,6 +8293,7 @@ class ClaudeProvider(LLMProvider):
         try:
             text = await self._complete(
                 self.editorial_notes_model, prompts.editorial_notes_system_prompt(), user,
+                extra=_effort_config(self.editorial_notes_model, config.SEARCH_TIER_EFFORT),
             )
         except Exception as exc:
             logger.warning("editorial-notes distillation failed (%s); no memo this run", exc)
@@ -8285,6 +8320,7 @@ class ClaudeProvider(LLMProvider):
                 tools=[_web_search_tool(self.search_model,
                                         config.MANIFOLD_EXPLAIN_WEB_SEARCH_MAX_USES)],
                 messages=[{"role": "user", "content": user}],
+                **_effort_config(self.search_model, config.SEARCH_TIER_EFFORT),
             )
             parsed = _extract_json(_reply_text(resp, "explain_swing"), want=dict)
             if not isinstance(parsed, dict):
@@ -8351,7 +8387,7 @@ class ClaudeProvider(LLMProvider):
                 dispatch=dispatch,
                 max_turns=config.CHECKIN_MAX_TOOL_TURNS,
                 # Pinned like assembly/revise, so a model swap or a rollback
-                # never changes the depth (Fable defaults to "high", Opus 5.5
+                # never changes the depth (Fable defaults to "high", Opus 5.6
                 # to "medium").
                 extra=_effort_config(self.checkin_model, config.CHECKIN_EFFORT),
                 expect_json_object=True,
@@ -8874,7 +8910,7 @@ def grounded_subject(titles: list[str]) -> str:
 
 
 def _stub_blurb(c: AssembleCandidate) -> str:
-    base = (c.summary or c.title or "").strip()
+    base = (without_private_note(c.summary) or c.title or "").strip()
     if len(base) > 220:
         base = base[:220].rsplit(" ", 1)[0] + "…"
     why = c.relevance_reason or ""

@@ -70,14 +70,17 @@ class _RateLimiter:
         self.window_s = window_s
         self._hits: dict[str, deque[float]] = {}
 
-    def allow(self, key: str) -> bool:
-        now = time.monotonic()
-        dq = self._hits.setdefault(key, deque())
-        while dq and now - dq[0] > self.window_s:
+    def full(self, key: str) -> bool:
+        """Whether ``allow`` would refuse ``key`` now. Counts nothing."""
+        dq = self._hits.get(key, ())
+        while dq and time.monotonic() - dq[0] > self.window_s:
             dq.popleft()
-        if len(dq) >= self.max_hits:
+        return len(dq) >= self.max_hits
+
+    def allow(self, key: str) -> bool:
+        if self.full(key):
             return False
-        dq.append(now)
+        self._hits.setdefault(key, deque()).append(time.monotonic())
         # bound memory
         if len(self._hits) > 5000:
             self._hits.pop(next(iter(self._hits)))

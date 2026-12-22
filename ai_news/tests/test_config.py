@@ -61,19 +61,19 @@ def test_has_llm(monkeypatch):
 
 
 def test_default_model_for_stage(monkeypatch):
-    # Bulk scoring + the search scouts on Sonnet 5.5 (near-Opus quality at a
+    # Bulk scoring + the search scouts on Sonnet 5.6 (near-Opus quality at a
     # fraction of the price on the token-heavy stages), the editorial calls
-    # (assembly/revise/check-ins/Vibes) on MODEL_EDITORIAL (Fable 5.2 since
-    # 2026-11-10; Opus 5.5 before, now the rollback target); Opus 4.8
+    # (assembly/revise/check-ins/Vibes) on MODEL_EDITORIAL (Opus 5.6 since
+    # 2026-12-22; Fable 5.2 before, now the rollback target); Opus 4.8
     # survives only as the refusal/outage fallback. The
     # same in every environment since 2026-10-08 (dev/staging/test ran Haiku
     # before), so the function takes no environment at all.
-    assert config.MODEL_SONNET == "claude-sonnet-5-5"
+    assert config.MODEL_SONNET == "claude-sonnet-5-6"
     assert config._default_model_for_stage("scoring") == config.MODEL_SONNET
     assert config._default_model_for_stage("search") == config.MODEL_SONNET
     assert config._default_model_for_stage("assembly") == config.MODEL_EDITORIAL
-    assert config.MODEL_EDITORIAL == config.MODEL_FABLE == "claude-fable-5-2"
-    assert config.MODEL_OPUS_5_5 == "claude-opus-5-5"
+    assert config.MODEL_EDITORIAL == config.MODEL_OPUS_5_6 == "claude-opus-5-6"
+    assert config.MODEL_FABLE == "claude-fable-5-2"
     # Default stage (scoring) keeps the one-arg call shape working.
     assert config._default_model_for_stage() == config.MODEL_SONNET
     # AI_DEFAULT_MODEL puts every stage on one model (a cheap run off prod).
@@ -173,14 +173,16 @@ def test_assembly_and_revise_run_at_xhigh_by_default(monkeypatch, caplog):
     """The maintainer's yes, 2026-12-05 (docs/editorial.md#effort): assembly
     and revise at xhigh; check-ins, Vibes and corrections still at high (a
     correction has its own knob, so the move left its 240 s pass alone). A
-    typo in the knob falls back to the knob's own default, not to high."""
+    typo in the knob falls back to the knob's own default, not to high. The
+    search tier is at medium and the funding read at low since Sonnet 5.6."""
     import re
     from pathlib import Path
 
     src = Path(config.__file__).read_text()
     for knob, level in (("ASSEMBLY", "xhigh"), ("REVISE", "xhigh"),
                         ("CHECKIN", "high"), ("VIBES", "high"),
-                        ("CORRECTION", "high")):
+                        ("CORRECTION", "high"), ("SEARCH_TIER", "medium"),
+                        ("FUNDING_READ", "low")):
         m = re.search(rf'^{knob}_EFFORT = _effort_env\("AI_{knob}_EFFORT"(?:, "(\w+)")?\)$',
                       src, re.M)
         assert m, knob

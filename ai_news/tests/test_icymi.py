@@ -530,7 +530,7 @@ def test_prompts_carry_the_section():
     assert '"icymi"' in prompts.ASSEMBLY_SYSTEM_PROMPT
     assert "{icymi_max}" in prompts.ASSEMBLY_SYSTEM_PROMPT
     assert "In Case You Missed It" in prompts.REVISE_SYSTEM_PROMPT
-    assert "Maintainer's note" in prompts.TIPS_EXTRACT_SYSTEM_PROMPT
+    assert "worth an In Case You Missed It" in " ".join(prompts.TIPS_EXTRACT_SYSTEM_PROMPT.split())
     out = prompts.format_revise_user_prompt(
         "S", [], [], [], "fb",
         icymi=[_entry(blurb="Cited in the new post.",

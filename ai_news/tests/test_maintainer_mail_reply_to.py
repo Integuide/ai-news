@@ -96,3 +96,45 @@ async def test_send_checked_puts_the_reply_to_on_the_mail():
                               what="w", reply_to="m@example.com")
     assert await send_checked(_Client(), to="m@example.com", subject="s", text="t", what="w")
     assert [m["reply_to"] for m in sent] == ["m@example.com", None]
+
+
+# What a Reply-To may be: an address from our own settings, or none. (The bare
+# name is ``send_checked`` passing on what its caller gave, which is walked too.)
+OUR_REPLY_TO = {
+    "config.REVIEW_EMAIL", "config.ALERT_EMAIL", "config.MAINTAINER_EMAIL",
+    "config.CONTACT_EMAIL", "config.DIGEST_REPLY_TO or None",
+    "config.AUTHOR_NOTES_REPLY_TO or None",
+}
+
+
+def foreign_reply_tos(source: str, where: str) -> list[str]:
+    """Every ``reply_to=`` in one module that isn't from our settings, and
+    every "Reply-To" key written into a dict (a send's ``headers``)."""
+    nodes = list(ast.walk(ast.parse(source)))
+    return [
+        f"{where}: {ast.unparse(k.value)}"
+        for c in nodes if isinstance(c, ast.Call)
+        for k in c.keywords
+        if k.arg == "reply_to" and ast.unparse(k.value) not in OUR_REPLY_TO
+        and not (where == "ai_news/monitoring.py" and ast.unparse(k.value) == "reply_to")
+    ] + [
+        f"{where}: {ast.unparse(d)}" for d in nodes if isinstance(d, ast.Dict)
+        for k in d.keys if isinstance(k, ast.Constant) and str(k.value).lower() == "reply-to"
+    ] + [
+        f"{where}: {ast.unparse(n)}" for n in nodes if isinstance(n, ast.Subscript)
+        and isinstance(n.ctx, ast.Store) and isinstance(n.slice, ast.Constant)
+        and str(n.slice.value).lower() == "reply-to"
+    ]
+
+
+def test_no_reply_to_carries_what_a_stranger_typed():
+    """Nobody has checked that a typed address is the typist's, and an answer
+    to it would go wherever they chose. One kind of module is let off: a form
+    that exists so that its visitor is answered, which only the maintainer's
+    own deployment has (server/main.py). Each checks the address strictly and
+    has tests of its own."""
+    found = [f for where, source in _modules() for f in foreign_reply_tos(source, where)]
+    assert [f for f in found if not f.startswith("server/own_")] == []
+    for planted in ("client.send(to=X, reply_to=body.email)", "client.send(headers={'Reply-To': body.email})",
+                    "headers['Reply-To'] = body.email"):
+        assert foreign_reply_tos(planted, "server/new.py"), planted

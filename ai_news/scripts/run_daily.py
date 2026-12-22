@@ -16,7 +16,7 @@ Requires DATABASE_URL (Postgres) and ANTHROPIC_API_KEY — the run fails fast if
 either is missing (no silent SQLite/stub fallback). With no Mailgun config,
 sends are still just logged instead of delivered (dev fallback).
 
-In production (ENVIRONMENT=production) scoring runs on Sonnet 5.5 through the
+In production (ENVIRONMENT=production) scoring runs on Sonnet 5.6 through the
 async Message Batches API, so a run blocks while the batch processes (capped by
 AI_BATCH_MAX_WAIT, then falls back to synchronous). For a quick manual check set
 AI_SCORING_USE_BATCH=0 to score synchronously. The editorial calls

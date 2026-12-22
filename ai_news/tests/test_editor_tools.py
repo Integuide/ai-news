@@ -1,7 +1,7 @@
 """Tests for the editors' client-side tools — the archive toolkit + the
 spawn-a-researcher (delegate_research) tool on the assembly and revise calls.
 
-The Fable editorial calls now run through the generic tool loop and may read
+The editorial calls run through the generic tool loop and may read
 our own archive, the maintainer's verbatim replies, and delegate focused
 questions to a search-tier researcher. These tests pin the wiring: which tools
 attach on which path, the per-call research budget, and that the batch path

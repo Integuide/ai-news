@@ -22,8 +22,8 @@ fixing (the prod model pays tokens to resolve it).
 Backends (``--backend``):
   claude   (default) the Anthropic SDK, ``thinking: adaptive`` with
            ``display: summarized``. ``--model`` picks the model (default:
-           the capture's own prod model per stage — Sonnet 5.5 for scoring /
-           memo, the editorial tier (MODEL_EDITORIAL, Fable 5.2) for
+           the capture's own prod model per stage — Sonnet 5.6 for scoring /
+           memo, the editorial tier (MODEL_EDITORIAL, Opus 5.6) for
            assembly / revise / check-in / Vibes). Server-side
            web_search / web_fetch attach for real when ``--web`` is passed
            (the prod shape; costs a search budget), else are omitted and the
@@ -43,7 +43,7 @@ model reaches for a tool; it does not show tool results.
 
 Usage:
   python scripts/probe_reasoning.py scripts/output/captures_<date>            # every stage, Claude
-  python scripts/probe_reasoning.py <dir> --stages assembly,revise --model claude-sonnet-5-5
+  python scripts/probe_reasoning.py <dir> --stages assembly,revise --model claude-sonnet-5-6
   python scripts/probe_reasoning.py <dir> --backend openai \\
       --base-url https://openrouter.ai/api/v1 --model deepseek/deepseek-v4.1-flash
   python scripts/probe_reasoning.py <dir> --dry-run                            # print what would be sent
@@ -383,7 +383,7 @@ async def _main(args) -> int:
               f"(+ reasoning/output)")
     print(f"  ≈ {total_est:,} input tokens across {len(selected)} call(s); output is the "
           f"larger cost on the editorial stages (a Fable 5.2 assembly turn is roughly "
-          f"$0.40–1.60 with reasoning — 2x Opus 5.5's $0.20–0.80; Sonnet 5.5 a quarter of it).")
+          f"$0.40–1.60 with reasoning — 2x Opus 5.6's $0.20–0.80; Sonnet 5.6 a quarter of it).")
     if args.dry_run:
         return 0
     if not args.yes:

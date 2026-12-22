@@ -8,9 +8,11 @@ the feature registry. Run directly (``python -m server.main``) or, in dev, via
 
 from __future__ import annotations
 
+import importlib
 import logging
 import mimetypes
 import os
+import pkgutil
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -28,6 +30,7 @@ from ai_news.features import (
     run_shutdown_hooks,
     run_startup_hooks,
 )
+import server
 from server import FONT_CACHE_CONTROL, STATIC_CACHE_CONTROL, STATIC_DIR, templates
 
 # Import feature modules for their registration side effects.
@@ -41,6 +44,12 @@ from server import rawfeed_routes  # noqa: F401
 from server import review_routes  # noqa: F401
 from server import sources_routes  # noqa: F401
 from server import tips_routes  # noqa: F401
+
+# Features only the maintainer's own deployment has, if any: each is one
+# module named own_*.py, which the public copy of this code leaves out.
+for _module in pkgutil.iter_modules(server.__path__):
+    if _module.name.startswith("own_"):
+        importlib.import_module(f"server.{_module.name}")
 
 logging.basicConfig(
     level=logging.INFO,

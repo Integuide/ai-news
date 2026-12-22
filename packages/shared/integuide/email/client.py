@@ -54,6 +54,7 @@ class MailgunClient:
         html: str | None = None,
         reply_to: str | None = None,
         headers: dict[str, str] | None = None,
+        quiet: bool = False,
     ) -> dict | None:
         """Send an email via Mailgun.
 
@@ -62,13 +63,18 @@ class MailgunClient:
         ``headers`` adds arbitrary extra headers via the same ``h:`` prefix
         (e.g. ``List-Unsubscribe`` for RFC 8058 one-click unsubscribe); an
         explicit ``Reply-To`` in ``headers`` wins over ``reply_to``. Values
-        are passed verbatim — callers must only supply internally-constructed
-        names/values (no user-influenced input: no CRLF/name validation here).
+        are passed verbatim: nothing here checks them for line breaks or extra
+        addresses. So give only names and values made by our own code, or, for
+        ``subject`` and ``reply_to``, ones the caller has checked itself.
+        ``quiet`` keeps the subject and Mailgun's own words out of the log, for
+        a mail whose subject or headers hold what a stranger typed (a refusal
+        can quote them); the status is still logged.
 
         Returns the Mailgun API response dict, or None if not configured.
         """
         if not self.is_configured:
-            logger.info(f"Email not configured — would send to {mask_email(to)}: {subject}")
+            shown = "(subject not logged)" if quiet else subject
+            logger.info(f"Email not configured — would send to {mask_email(to)}: {shown}")
             return None
 
         url = f"{self.MAILGUN_API_BASE}/{self.domain}/messages"
@@ -98,12 +104,38 @@ class MailgunClient:
         if response.status_code != 200:
             # A rejected send's body can quote the recipient ("'to' parameter is
             # not a valid address…"), so it goes through the masker too.
-            logger.error(f"Mailgun error {response.status_code}: {mask_addresses(response.text)}")
+            said = "(answer not logged)" if quiet else mask_addresses(response.text)
+            logger.error(f"Mailgun error {response.status_code}: {said}")
             return None
 
         result = response.json()
         logger.info(f"Email sent to {mask_email(to)}: {result.get('id', 'unknown')}")
         return result
+
+    async def domain_ready(self) -> bool:
+        """Whether Mailgun accepts our key and has the sending domain in use,
+        asked without sending anything. Never raises."""
+        if not self.is_configured:
+            return False
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.get(
+                    f"https://api.mailgun.net/v4/domains/{self.domain}",
+                    auth=("api", self.api_key), timeout=10.0,
+                )
+            answer = response.json() if response.status_code == 200 else {}
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning(f"Mailgun domain check failed: {type(exc).__name__}")
+            return False
+        domain = answer.get("domain") if isinstance(answer, dict) else None
+        domain = domain if isinstance(domain, dict) else {}
+        # "unverified" and "disabled" are the other states. An answer that
+        # names none still shows that the key and the domain are known.
+        state = domain.get("state", "active")
+        if response.status_code == 200 and state == "active" and not domain.get("is_disabled"):
+            return True
+        logger.warning(f"Mailgun domain not ready: HTTP {response.status_code}, state {state}")
+        return False
 
     async def delete_suppressions(
         self, address: str, *, kinds: tuple[str, ...] = ("bounces", "complaints")

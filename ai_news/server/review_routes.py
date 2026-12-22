@@ -20,6 +20,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from email.utils import parseaddr
 
@@ -562,6 +563,25 @@ def _event_sending_domain(data: dict) -> str | None:
     return None
 
 
+# From addresses of mail that goes to neither a reader nor an author, added by
+# the module that sends it, each with what to do once such a mail is lost for
+# good, given its recipient and the SMTP code. A bounce or a complaint about it
+# changes nothing else here: it would otherwise be recorded, and counted in the
+# churn numbers, as a reader's.
+# The From alone doesn't prove that we sent it: a stranger's mail to our
+# inbound domain is forwarded on with the From they wrote, and may bounce there.
+# So the module checks the recipient too.
+OTHER_SENDERS: dict[str, Callable[[str, str], Awaitable[None]]] = {}
+
+
+def _event_from(data: dict) -> str:
+    """The bare From address of the message an event is about, or ""."""
+    message = data.get("message")
+    headers = message.get("headers") if isinstance(message, dict) else None
+    value = headers.get("from") if isinstance(headers, dict) else None
+    return parseaddr(value)[1].lower() if isinstance(value, str) else ""
+
+
 def _event_time(data: dict) -> datetime | None:
     try:
         return datetime.fromtimestamp(float(data.get("timestamp")), timezone.utc)
@@ -918,7 +938,10 @@ async def _apply_delivery_event(
 
 
 @router.post("/webhooks/mailgun/events")
-async def mailgun_events(request: Request, session: AsyncSession = Depends(get_session, scope="function")):
+async def mailgun_events(
+    request: Request, background: BackgroundTasks,
+    session: AsyncSession = Depends(get_session, scope="function"),
+):
     """Mailgun outbound-event webhook: suppress hard bounces + spam complaints.
 
     A message Mailgun stopped retrying ("old", code 602) is recorded and the
@@ -978,9 +1001,22 @@ async def mailgun_events(request: Request, session: AsyncSession = Depends(get_s
     data = payload.get("event-data")
     if not isinstance(data, dict):
         data = {}
+    event = str(data.get("event") or "").lower()
+    if (sender := _event_from(data)) in OTHER_SENDERS:
+        severity = _label(str(data.get("severity") or "").lower())
+        code = str(_smtp_status(data).get("code", "none"))
+        lost = event == "failed" and severity == "permanent"
+        logger.log(
+            logging.WARNING if lost or event == "complained" else logging.INFO,
+            "Mailgun %s %s for mail from %s (code %s): no reader's record changes",
+            severity or "event", _label(event) or "?", mask_email(sender), code,
+        )
+        if lost:
+            background.add_task(OTHER_SENDERS[sender], str(data.get("recipient") or "").strip().lower(), code)
+        return {"ok": True}
     await _apply_delivery_event(
         session,
-        event=str(data.get("event") or "").lower(),
+        event=event,
         # normalize_email (in _apply_delivery_event) lowercases + de-aliases.
         recipient=str(data.get("recipient") or "").strip(),
         severity=str(data.get("severity") or "").lower(),

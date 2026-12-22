@@ -67,6 +67,10 @@ def unheld_sends(source: str, where: str) -> tuple[list[str], set[str]]:
                     bad.append(f"{key}:{c.lineno} (no to=)")
             elif to[0] in MAINTAINER or key in ASKER_ONLY:
                 continue
+            elif to[0] == "RECIPIENT" and where.startswith("server/own_"):
+                # A feature only the maintainer's own deployment has
+                # (server/main.py) mails one inbox fixed in its code.
+                continue
             elif holds:
                 held.add(key)
             else:
@@ -104,6 +108,9 @@ def test_the_walker_catches_a_new_reader_send_that_skips_the_hold():
         "    refuse_while_held('x')\n"
         "    await client.send(to=sub.email, subject='s', text='t')\n"
     )
+    own = "async def f(client):\n    await client.send(to=RECIPIENT, subject='s', text='t')\n"
+    assert unheld_sends(own, "server/own_x.py") == ([], set())
+    assert unheld_sends(own, "server/x.py")[0] and unheld_sends(planted, "server/own_x.py")[0]
     bad, held = unheld_sends(planted, "ai_news/new.py")
     assert [b.split(":")[2] for b in bad] == ["mail_everyone", "mail_with_kwargs"]
     assert held == {"ai_news/new.py::held_one"}

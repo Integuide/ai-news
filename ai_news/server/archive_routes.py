@@ -1082,7 +1082,7 @@ async def _latest_edition(session: AsyncSession) -> tuple[Issue, list[Item]] | N
 
 # The landing page's empty "Latest issue" slots, each filled once.
 _TODAY_SLOTS = (
-    '<section id="today" class="today" hidden>',
+    '<section id="today" class="today reveal" style="--i:2" hidden>',
     '<p class="meta" id="today-date"></p>',
     '<h2 class="today-head" id="today-subject">Latest edition</h2>',
     '<a id="today-link" href="/archive">',
@@ -1105,7 +1105,7 @@ def render_home(page: str, issue: Issue, items: list[Item]) -> str:
     d = issue.run_date
     subject = html_escape(_headline(issue) or "Latest edition")
     fills = (
-        '<section id="today" class="today">',
+        '<section id="today" class="today reveal" style="--i:2">',
         f'<p class="meta" id="today-date">{d:%A} {d.day} {d:%B %Y}</p>',
         f'<h2 class="today-head" id="today-subject">{subject}</h2>',
         f'<a id="today-link" href="/archive/{issue.id}">',

@@ -10,7 +10,7 @@ context (our own drafts/blurbs and the authenticated maintainer reply channel):
 
 - :func:`distill_recent_feedback` — a rolling memo of the maintainer's DURABLE
   standing preferences, distilled by the LLM (``EDITORIAL_NOTES_MODEL`` — the
-  search/scoring tier, Sonnet 5.5 in prod) from the last
+  search/scoring tier, Sonnet 5.6 in prod) from the last
   ``EDITORIAL_NOTES_WINDOW_DAYS`` days of review replies. Fed to BOTH assembly
   and revise so a one-shot reply ("stop running funding rounds") persists instead
   of being applied once and forgotten.

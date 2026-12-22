@@ -71,11 +71,14 @@ DATES_NOTE = (
     "Sydney time (the previous day in Europe and the Americas) and covers roughly "
     "the previous day's news."
 )
+# What the answers come from, said once, in the tool a "what's new?" reaches
+# first. Every description opens with the question it answers and says what it
+# isn't for, as OpenAI's metadata guide asks; our name comes after
+# (docs/mcp.md, "The first line").
 ABOUT = (
-    f"{SITE} (news.integuide.com) is a daily digest of the most important AI "
-    "developments — frontier model releases, notable research, AI policy, safety "
-    "and governance — each with links to its sources. Its archive is a "
-    "day-by-day record of what happened in AI since mid-2026."
+    f"{SITE} (news.integuide.com), a daily digest of important AI "
+    "developments: frontier model releases, notable research, AI companies, "
+    "policy, safety and governance"
 )
 
 
@@ -576,30 +579,34 @@ TOOLS: dict[str, dict] = {
         "handler": get_latest_edition,
         "definition": {
             "name": "get_latest_edition",
-            "title": "Get the latest AI news digest",
+            "title": "Get the latest AI news",
             "description": (
-                f"{ABOUT} Use this when the user asks what's new or important in AI "
-                "right now or this week. Returns the newest edition in full (one is "
-                "published each morning, Sydney time; the reply states its date): each story "
-                "with a short explanation of why it matters and links to its sources, "
-                "plus notable model releases, quick takes and follow-ups on earlier "
-                "stories."
+                "Use this when the user asks what's new, what's happening or what matters "
+                f"in AI right now. Returns the newest edition of {ABOUT}. Each story has a "
+                "short explanation of why it matters and links to its sources, and the "
+                "edition adds notable model releases, quick takes and follow-ups on earlier "
+                "stories. One edition is published each morning, Sydney time, and the reply "
+                "states its date. It is a curated selection, not every AI story. For one "
+                "topic, company or model use search_archive; for several days or longer "
+                "use list_editions. Not for news outside AI."
             ),
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
             "outputSchema": _EDITION_OUTPUT,
-            "annotations": {"title": "Get the latest AI news digest", **_READ_ONLY},
+            "annotations": {"title": "Get the latest AI news", **_READ_ONLY},
         },
     },
     "get_edition": {
         "handler": get_edition,
         "definition": {
             "name": "get_edition",
-            "title": "Get the AI news digest for a date",
+            "title": "Get the AI news for a date",
             "description": (
-                f"Returns the {SITE} edition published on one date, in full. Use this "
-                "for what happened in AI on a specific day, or to read an edition found "
-                "with search_archive or list_editions. If there is no edition that day, "
-                f"the nearest dates are returned. {DATES_NOTE}"
+                "Use this when the user asks what happened in AI on a particular day, or to "
+                "read in full a day found with search_archive or list_editions. Returns the "
+                f"{SITE} edition published on that date: its stories, why each matters and "
+                "links to their sources. The archive starts in mid-2026; if there is no "
+                "edition that day, the nearest dates are returned. Not for news outside AI. "
+                f"{DATES_NOTE}"
             ),
             "inputSchema": {
                 "type": "object",
@@ -608,22 +615,22 @@ TOOLS: dict[str, dict] = {
                 "additionalProperties": False,
             },
             "outputSchema": _EDITION_OUTPUT,
-            "annotations": {"title": "Get the AI news digest for a date", **_READ_ONLY},
+            "annotations": {"title": "Get the AI news for a date", **_READ_ONLY},
         },
     },
     "list_editions": {
         "handler": list_editions,
         "definition": {
             "name": "list_editions",
-            "title": "List AI news digest editions",
+            "title": "List what happened in AI over a period",
             "description": (
-                f"Lists {SITE} editions newest first, each with its headlines — a "
-                "timeline of what happened in AI. Each edition also names the models "
-                "released that day. Use this for questions about a period "
-                "(\"what happened in AI in March?\", \"the big stories last week\"). With "
-                "detail=\"summaries\" each story also carries its one-paragraph why-it-matters "
-                "summary and source link, so a week or a month is one call instead of a "
-                f"get_edition per day. {DATES_NOTE}"
+                "Use this when the user asks what happened in AI over a period (\"what "
+                "happened in AI in October?\", \"the big AI stories last week\"). Returns a "
+                f"timeline, newest first: each day's {SITE} edition with its headlines and "
+                "the models released that day. With detail=\"summaries\" each story also "
+                "carries its one-paragraph why-it-matters summary and source link, so a week "
+                "or a month is one call instead of a get_edition per day. The archive starts "
+                f"in mid-2026. Not for news outside AI. {DATES_NOTE}"
             ),
             "inputSchema": {
                 "type": "object",
@@ -655,17 +662,20 @@ TOOLS: dict[str, dict] = {
                 },
                 "required": ["editions", "has_more"],
             },
-            "annotations": {"title": "List AI news digest editions", **_READ_ONLY},
+            "annotations": {"title": "List what happened in AI over a period", **_READ_ONLY},
         },
     },
     "search_archive": {
         "handler": search_archive,
         "definition": {
             "name": "search_archive",
-            "title": "Search the AI news archive",
+            "title": "Search past AI news",
             "description": (
-                f"Full-text search over every {SITE} edition — the best way to find when "
-                "something happened in AI or how a story developed. Words are ANDed, "
+                "Use this when the user asks when something happened in AI, what happened "
+                "with an AI company, model, law or topic, or how an AI story developed. "
+                f"Full-text search over every daily edition of {SITE} since mid-2026: the "
+                "stories the digest covered, not all AI news. Not for news outside AI, or "
+                "for how to use or build with AI. Words are ANDed, "
                 "\"quoted phrases\" match exactly, and common synonyms are included "
                 "(e.g. regulation also finds legislation). Results are editions with the "
                 "matching passages and their source links. Use section to search only "
@@ -717,21 +727,22 @@ TOOLS: dict[str, dict] = {
                 },
                 "required": ["total", "page", "has_more", "results"],
             },
-            "annotations": {"title": "Search the AI news archive", **_READ_ONLY},
+            "annotations": {"title": "Search past AI news", **_READ_ONLY},
         },
     },
     "get_raw_feed": {
         "handler": get_raw_feed,
         "definition": {
             "name": "get_raw_feed",
-            "title": "Get the raw AI news feed",
+            "title": "Browse recent AI papers, posts and announcements",
             "description": (
-                f"Every AI-related item {SITE} fetched in the last day or week (papers, "
-                "blog posts, announcements, forum and X posts), most relevant first — "
-                "uncurated, from sources of every quality, so noisier than the digest. "
-                "Prefer get_latest_edition and search_archive; use this only when the user "
-                "wants breadth, items the digest hasn't covered yet, or a story the digest "
-                "skipped. Sources are fetched once a day, early in the Sydney morning, so "
+                "Use this when the user wants more recent AI items than the curated digest "
+                "holds: new papers, blog posts, announcements, forum and X posts from the "
+                "last day or week, or a story the digest skipped or hasn't covered yet. "
+                f"Returns every AI-related item {SITE} fetched in that time, most relevant "
+                "first: uncurated, from sources of every quality, so noisier than "
+                "get_latest_edition and search_archive, which answer most questions about AI "
+                "news. Not for news outside AI. Sources are fetched once a day, early in the Sydney morning, so "
                 "use hours of 24 or more. A busy window holds hundreds of items: the reply "
                 "says how many, and page walks through them. Each item shows when it was "
                 f"fetched and its relevance: the digest scorer's 0-100 rating "
@@ -774,7 +785,7 @@ TOOLS: dict[str, dict] = {
                 },
                 "required": ["items", "total", "page", "has_more"],
             },
-            "annotations": {"title": "Get the raw AI news feed", **_READ_ONLY},
+            "annotations": {"title": "Browse recent AI papers, posts and announcements", **_READ_ONLY},
         },
     },
 }

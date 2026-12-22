@@ -368,7 +368,7 @@ async def test_the_home_page_links_the_timeline_under_todays_register(session):
 
     html = _body(await archive_routes.index(request, session))
 
-    assert '<section id="today" class="today">' in html
+    assert '<section id="today" class="today reveal" style="--i:2">' in html
     assert html.count(_ALL_RELEASES) == 1
 
 

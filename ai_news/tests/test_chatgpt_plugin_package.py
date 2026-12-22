@@ -18,6 +18,14 @@ from server import mcp_tools
 
 _PKG = Path(__file__).resolve().parents[1] / "integrations" / "chatgpt-plugin"
 _SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+# OpenAI's whole list, from `plugin_category_unknown` in "Plugin submission
+# errors" (developers.openai.com/plugins/deploy/submission-errors, read
+# 2026-12-22). 1.0.1 said "News", which blocks submission.
+_CATEGORIES = {
+    "Productivity", "Creativity", "Developer Tools", "Business & Operations",
+    "Data & Analytics", "Communication", "Education & Research", "Security",
+    "Finance", "Healthcare", "Travel", "Entertainment", "Other",
+}
 
 
 def _plugin() -> dict:
@@ -43,7 +51,7 @@ def test_listing_fields_fit_the_portal_limits():
     assert 0 < len(ui["shortDescription"]) <= 30
     assert 0 < len(ui["longDescription"]) <= 4000
     assert 0 < len(ui["developerName"]) <= 80
-    assert ui["category"]
+    assert ui["category"] in _CATEGORIES
     assert len(ui["capabilities"]) <= 20
     assert all(len(c) <= 120 for c in ui["capabilities"])
     prompts = ui["defaultPrompt"]
@@ -61,6 +69,18 @@ def test_the_listing_says_the_sites_ai_line():
     line = digest.AI_CAVEAT.rstrip(".")
     assert line in _openai()["interface"]["longDescription"]
     assert "AI-generated" not in json.dumps(_plugin())
+
+
+def test_the_listing_claims_only_what_the_tools_do():
+    # No tool sends a notification or says how an edition was checked, so the
+    # listing mentions neither. These are the wordings to keep out, not every
+    # way to make either claim.
+    ui = _openai()["interface"]
+    text = " ".join([_plugin()["description"], ui["shortDescription"], ui["longDescription"],
+                     *ui["capabilities"], _openai()["publication"]["release_notes"]]).lower()
+    assert "what's happening in ai" in text
+    for claim in ("notif", "be told", "for review", "reviewed", "edition.published"):
+        assert claim not in text, claim
 
 
 def _png_size(path: Path) -> tuple[int, int]:

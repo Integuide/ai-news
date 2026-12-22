@@ -3,8 +3,9 @@
 Rates are USD per million tokens, from platform.claude.com/docs pricing
 (fetched 2026-07-29; the Fable 5.1 row added 2026-09-04, the whole table
 re-verified 2026-09-11, the Opus 5.5 row added 2026-09-23, the Fable 5.2 row
-2026-11-10, the Sonnet 5.5 row's cache reads corrected 2026-11-13 — re-verify
-a row against the date beside it, not the header date). Costs are computed at *read/record* time from raw token
+2026-11-10, the Sonnet 5.5 row's cache reads corrected 2026-11-13, the Opus 5.6
+and Sonnet 5.6 rows added 2026-12-22 — re-verify a row against the date beside
+it, not the header date). Costs are computed at *read/record* time from raw token
 counts, so a price correction here re-prices history only if you recompute;
 we deliberately store the computed cost on each usage row (what we believed
 the call cost when it ran) AND keep the raw counts so a corrected table can
@@ -14,7 +15,8 @@ written for the Sonnet 5 correction below and is the tool for the next one).
 Multipliers that stack (all applied here):
 - Message Batches API: 50% off every token category.
 - Prompt cache: reads 0.1x base input — 0.025x on Fable 5.1 / 5.2, 0.05x on
-  Opus 5.5 and Sonnet 5.5, per model, see ``ModelRates.cache_read_mult``; writes 1.25x (5-minute TTL) or
+  Opus 5.5 / 5.6 and Sonnet 5.5 / 5.6, per model, see
+  ``ModelRates.cache_read_mult``; writes 1.25x (5-minute TTL) or
   2x (1-hour TTL) base input. We only ever request the 5m TTL, and the
   usage snapshot doesn't distinguish, so writes are priced at the 5m rate.
 - Web search server tool: $10 per 1,000 searches, billed on top of tokens
@@ -45,8 +47,8 @@ class ModelRates:
     output: float
     # Cache-read multiplier on base input. 0.1x everywhere except Fable 5.1
     # (0.025x, $0.25/MTok — a quarter of Fable 5's rate), Fable 5.2 (0.025x
-    # of its lower base, $0.20/MTok), Opus 5.5 (0.05x, $0.20/MTok) and
-    # Sonnet 5.5 (0.05x, $0.10/MTok). Not a rounding detail here: cache reads dominate
+    # of its lower base, $0.20/MTok), Opus 5.5 / 5.6 (0.05x, $0.20/MTok) and
+    # Sonnet 5.5 / 5.6 (0.05x, $0.10/MTok). Not a rounding detail here: cache reads dominate
     # this pipeline's editorial spend, so pricing 5.1 reads at 0.1x would
     # overstate the biggest line in the ledger four-fold.
     cache_read_mult: float = 0.1
@@ -101,6 +103,11 @@ _RATES: dict[str, ModelRates] = {
     # price". Without this row it prefix-matches "claude-opus-5" and
     # over-prices input/output/writes by 25% and cache reads by 150%.
     "claude-opus-5-5": ModelRates(4.0, 20.0, cache_read_mult=0.05),
+    # Opus 5.6 (model page read 2026-12-22): Opus 5.5's price in every
+    # column: $4 input, $5 5m writes, $8 1h writes, $0.20 cache reads, $20
+    # output. Its own row for the same reason: the prefix it would fall
+    # through to is Opus 5's.
+    "claude-opus-5-6": ModelRates(4.0, 20.0, cache_read_mult=0.05),
     "claude-opus-4": ModelRates(5.0, 25.0),  # 4.5-4.8 tier
     "claude-opus-4-1": ModelRates(15.0, 75.0),
     "claude-opus-4-0": ModelRates(15.0, 75.0),
@@ -126,6 +133,10 @@ _RATES: dict[str, ModelRates] = {
     # has its cache reads priced double (found by the 2026-11-13
     # /check-costs; scripts/reprice_llm_usage.py re-derives them).
     "claude-sonnet-5-5": ModelRates(2.0, 10.0, cache_read_mult=0.05),
+    # Sonnet 5.6 (model page read 2026-12-22): Sonnet 5.5's price in every
+    # column: $2 input, $2.50 5m writes, $4 1h writes, $0.10 cache reads,
+    # $10 output. Without the row its cache reads price double, at Sonnet 5's.
+    "claude-sonnet-5-6": ModelRates(2.0, 10.0, cache_read_mult=0.05),
     "claude-sonnet-4": ModelRates(3.0, 15.0),
     "claude-haiku-4-5": ModelRates(1.0, 5.0),
     # Haiku 5.5 (2026-10-07, claude-api skill pricing table): $0.10/$0.50

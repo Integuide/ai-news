@@ -109,6 +109,15 @@ def test_legacy_initialize_advertises_events(client):
     assert [e["name"] for e in listed] == ["edition.published"]
 
 
+def test_the_instructions_say_what_the_tools_are_in_the_first_512_characters():
+    """OpenAI asks that the first 512 characters stand alone, so what the tools
+    are and aren't for ends inside them and the routing starts after."""
+    start = mcp_routes.INSTRUCTIONS[:512]
+    assert start.startswith(mcp_routes.PURPOSE)
+    assert "assembled and edited by AI" in start
+    assert "Not for news outside AI, or for how to use or build with AI." in start
+
+
 def test_every_tool_is_annotated_read_only_with_a_title(client):
     tools = _modern(client, "tools/list").json()["result"]["tools"]
     for t in tools:
@@ -395,7 +404,7 @@ def test_connect_lastmod_moves_when_the_page_text_does():
     edited, and moving either one means editing both."""
     page = "\n".join([mcp_routes.CONNECT_TITLE, mcp_routes.CONNECT_DESCRIPTION, mcp_routes.CONNECT_HTML])
     digest = hashlib.sha256(page.encode("utf-8")).hexdigest()[:16]
-    assert (digest, templates.CONNECT_UPDATED) == ("15d5c5eae616de53", "2026-12-21"), (
+    assert (digest, templates.CONNECT_UPDATED) == ("09719eb1bc993770", "2026-12-22"), (
         "The /connect page's title, description or text changed, or templates.CONNECT_UPDATED did. "
         "Set CONNECT_UPDATED to the day the change ships, then put the new digest and that date "
         "in this test together."

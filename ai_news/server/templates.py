@@ -404,7 +404,7 @@ OPEN_SOURCE_FOOTER_HTML = (
 # out on purpose: it is every page's, and a footer change is not news about
 # this one. It lives here, not beside the page, because `archive_routes` (the
 # sitemap) does not import the MCP feature.
-CONNECT_UPDATED = "2026-12-21"
+CONNECT_UPDATED = "2026-12-22"
 
 # What the product is, for someone who has never seen the home page: the
 # product's name, then the maintainer's own description, the same words as the

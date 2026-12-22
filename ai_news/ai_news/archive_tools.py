@@ -43,6 +43,7 @@ from sqlalchemy.orm import selectinload
 
 from ai_news.llm.prompts import _fence
 from ai_news.models import Issue, IssueStatus, Item, ReviewComment, ReviewCommentKind
+from ai_news.private_note import without_private_note
 
 logger = logging.getLogger(__name__)
 
@@ -455,8 +456,11 @@ def _ingested_lines(it: Item, run_date: date | None, status: str | None,
         # Model prose written FROM the fenced title/summary, never human-
         # reviewed — not the trust class of a blurb. Fenced like its inputs.
         lines.append(f"  scorer: {_fence(it.relevance_reason, limit=300)}")
-    if include_summary and it.summary:
-        lines.append(f"  summary: {_fence(it.summary, limit=_INGESTED_SUMMARY_CHARS)}")
+    # The check-in and Vibes writers search too, and their prose is published;
+    # the assembly editor has a tip's private note from the story pool.
+    summary = without_private_note(it.summary) if include_summary else ""
+    if summary:
+        lines.append(f"  summary: {_fence(summary, limit=_INGESTED_SUMMARY_CHARS)}")
     lines.append(f"  url: {_fence(it.url, limit=400)}")
     return lines
 
