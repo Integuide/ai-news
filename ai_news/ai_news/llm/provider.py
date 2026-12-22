@@ -641,6 +641,12 @@ class ReleasePick:
     actually READ (never recalled), ``kind`` a short tag, ``note`` the
     one-clause why-notable — required on a new entry, ``None`` on a revise
     re-list keeps the stored one (as do the other optional fields).
+
+    ``update`` marks an update to a release a PAST edition listed rather than
+    a line: ``name`` and ``url`` name that line, ``note`` says what changed,
+    the figures are only what the editor read today (None: not given), and
+    ``source_url`` (or the pool row ``item_id`` names) is the page it read
+    them on. ``assemble._attach_release_updates`` matches it to the line.
     """
 
     item_id: str | None
@@ -652,6 +658,8 @@ class ReleasePick:
     cost: str | None = None
     kind: str | None = None
     source_name: str | None = None
+    update: bool = False
+    source_url: str | None = None
 
 
 @dataclass
@@ -736,10 +744,14 @@ class ReviseInput:
     # editor so a reply can add, drop, correct, or re-list one (matched by url
     # AND name — assemble.match_release_line; one post can carry two lines).
     releases: list[dict] | None = None
+    # The issue's updates to past releases (Issue.release_updates verbatim),
+    # or None: shown with the lines, so a reply can drop or correct one.
+    release_updates: list[dict] | None = None
     # The issue's current "Funding and Fellowships" lines (Issue.funding's
     # valid entries, ``digest._issue_funding``), or None when the edition
-    # lists none — shown to the revise editor so a reply can REMOVE one, by
-    # its opportunity_id (the only edit the section takes: docs/funding.md).
+    # lists none — shown to the revise editor so a reply can remove one by
+    # its opportunity_id, reword one, or have its page read again
+    # (docs/funding.md, "The editor's changes").
     funding: list[dict] | None = None
     # The issue's current "Claude's Vibes" column (``digest.vibes_markdown`` —
     # Issue.vibes with its inline links written back as [words](url)), or
@@ -4557,6 +4569,14 @@ def _parse_release_entries(
     reason. Deduplicated by ``assemble.release_line_keys`` (url AND name),
     capped at ``cap`` — checked BEFORE the append, so 0 is a legal "section
     off" setting.
+
+    An entry with ``"update": true`` is an update to a release a PAST edition
+    listed (``ReleasePick.update``): the past line's ``url`` and ``name``, a
+    ``note`` saying what changed, and a ``source`` page (or a pool
+    ``item_id``) it was read on, all required; figures as read today, never
+    tri-state. Updates have their own cap, ``config.RELEASE_UPDATES_MAX``,
+    and never count against ``cap``; which past line one names is the attach
+    step's to decide.
     """
     if not isinstance(raw, list):
         if raw is not None:
@@ -4594,8 +4614,25 @@ def _parse_release_entries(
             return None
         return _short(d.get(key), limit) or ""
 
+    def _note(raw_note) -> str | None:
+        # The note stays plain prose — link markup is swept to bare words
+        # (budget=0), never rendered raw on any surface (the quick-take blurb
+        # precedent); newlines collapse, and the clamp is the helper's own.
+        if raw_note is None:
+            return None
+        return _split_inline_links(
+            raw_note, budget=0, limit=_RELEASE_NOTE_MAX, label=_RELEASE_LABEL,
+        )[0] or None
+
+    def _text(v) -> str:
+        # A url or a source is text or nothing: a list or a number from the
+        # model would otherwise raise here and cost the whole edition.
+        return v.strip() if isinstance(v, str) else ""
+
     out: list[ReleasePick] = []
     seen_keys: set[str] = set()
+    update_keys: set[str] = set()
+    n_lines = n_updates = 0
     for d in raw:
         if not isinstance(d, dict):
             _drop("entry is not an object")
@@ -4605,7 +4642,37 @@ def _parse_release_entries(
         if item_id is not None and item_id not in known_ids:
             _drop("unknown item id", f" ({item_id[:60]!r})")
             continue
-        url = (d.get("url") or "").strip()
+        if d.get("update") is True:
+            url = _text(d.get("url"))
+            name = _short(d.get("name"), 120)
+            note = _note(d.get("note"))
+            source = sources_base.strip_tracking_params(_text(d.get("source")))
+            if source and not _is_http_url(source):
+                source = ""
+            if n_updates >= config.RELEASE_UPDATES_MAX:
+                _drop(f"an update over the {config.RELEASE_UPDATES_MAX}-update cap")
+            elif not (url and _is_http_url(url) and name):
+                _drop("an update without the past line's url and name")
+            elif not note:
+                _drop("an update without a note saying what changed")
+            elif not source and item_id is None:
+                _drop("an update without the page it was read on (source)")
+            elif release_line_keys({"url": url, "name": name}) & update_keys:
+                _drop("an update duplicates another update")
+            else:
+                update_keys |= release_line_keys({"url": url, "name": name})
+                n_updates += 1
+                # Figures are tri-state like a line's: a re-listed update
+                # keeps the ones it omits (assemble._attach_release_updates).
+                out.append(ReleasePick(
+                    item_id=item_id, name=name, url=url, note=note,
+                    aa_score=_figure(d, "aa_score", 60),
+                    cost=_figure(d, "cost", 80),
+                    kind=_figure(d, "kind", 32),
+                    update=True, source_url=source or None,
+                ))
+            continue
+        url = _text(d.get("url"))
         if url and not _is_http_url(url):
             _drop("entry without a real http(s) URL")
             continue
@@ -4613,16 +4680,7 @@ def _parse_release_entries(
             _drop("entry without a real http(s) URL")
             continue
         name = _short(d.get("name"), 120)
-        raw_note = d.get("note")
-        note = None
-        if raw_note is not None:
-            # The note stays plain prose — link markup is swept to bare
-            # words (budget=0), never rendered raw on any surface (the
-            # quick-take blurb precedent); newlines collapse, and the
-            # clamp is the helper's own.
-            note = _split_inline_links(
-                raw_note, budget=0, limit=_RELEASE_NOTE_MAX, label=_RELEASE_LABEL,
-            )[0] or None
+        note = _note(d.get("note"))
         thread = _figure(d, "thread_url", 2000)
         if thread and not _is_http_url(thread):
             logger.warning("%s: releases entry %r — thread_url is not a real "
@@ -4647,10 +4705,11 @@ def _parse_release_entries(
             _drop("entry duplicates another entry",
                   " (same model name and announcement or thread)")
             continue
-        if len(out) >= cap:
+        if n_lines >= cap:
             _drop(f"over the {cap}-entry cap")
             continue
         seen_keys |= keys
+        n_lines += 1
         out.append(ReleasePick(
             item_id=item_id, name=name, url=url or None, note=note,
             thread_url=thread,
@@ -7975,6 +8034,7 @@ class ClaudeProvider(LLMProvider):
             quick_take_candidates=data.quick_take_candidates,
             icymi=data.icymi,
             releases=data.releases,
+            release_updates=data.release_updates,
             funding=data.funding,
             vibes=data.vibes,
             reply_links=data.reply_links,

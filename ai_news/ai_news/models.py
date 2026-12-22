@@ -683,6 +683,16 @@ class Issue(UUIDMixin, TimestampMixin, Base):
     # (``assemble.listed_release_keys``), while the same day's stories and
     # cards may cover it in depth.
     releases: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # What this edition adds to releases PAST editions listed, shown under the
+    # original line on /releases once this edition is visible, and nowhere
+    # else (not the email, the web edition or any other surface): one dict per
+    # release, {"name", "url"} the original line's own, "listed_on" the
+    # run_date that listed it, "aa_score"/"cost"/"kind" the figures the editor
+    # READ (or None), "note" what changed, "source_url" the page it was read
+    # on. A sent edition's lines are never rewritten; this is how a past
+    # release is brought up to date (``assemble._attach_release_updates``,
+    # docs/editorial.md "Updates to a past release"). None when it adds none.
+    release_updates: Mapped[list | None] = mapped_column(JSON, nullable=True)
     item_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     recipient_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     sent_at: Mapped[datetime | None] = mapped_column(

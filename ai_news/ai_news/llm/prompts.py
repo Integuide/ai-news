@@ -1612,7 +1612,15 @@ detail), so the one-appearance rule does not apply to it. One \
 announcement can release several models ("Introducing X Pro and X Flash") \
 — give each its own line, sharing the "url", with its own "name"; lines \
 are told apart by url AND name. The pipeline refuses a release any past \
-edition already listed. Each line is \
+edition already listed. When something in the pool or your reading shows \
+such a release has changed since (a score or price published since, a \
+correction), give it as an update instead: {"update": true, "name": "<the \
+line's name as that edition listed it>", "url": "<its announcement url>", \
+"source": "<the page you read the change on>", "aa_score": "...", "cost": \
+"...", "kind": "...", "note": "<one clause: what changed>"}, with only the \
+figures you READ today and at most {updates_max} a day; the /releases page \
+shows it under that edition's line, the edition itself does not, and it \
+never counts against the lines. Each line is \
 {"item_id": "<the pool item's id, or null>", "name": "...", "url": \
 "https://...", "thread_url": "https://x.com/... or null", "aa_score": "...", \
 "cost": "...", "kind": "...", "note": "..."}: "name" is the model or product \
@@ -2100,14 +2108,19 @@ required on a new line and the figures follow the assembly-day shape ("AA \
 Intelligence Index 68"; "$<cached> / $<in> / $<out> per MTok"; "" when you \
 could not READ one — a figure from memory is a fabrication; the note is one \
 clause under about 30 words, the hard limit is 240 \
-characters). The pipeline refuses a release a past edition already listed: \
-/releases shows each past edition's lines as that edition sent them, so a \
-past line changes only through a "Correction:" the reviewer sends on that \
-edition, and when something you read shows one is out of date, say so in \
-your note rather than re-listing it. A release may share the day with its \
-own story or card. {"drop": true} \
-removes the section. When the reply doesn't mention it, omit the field \
-entirely.
+characters). The pipeline refuses a release a past edition already listed \
+as a new line. When the reviewer asks, or something you read today shows \
+such a release has changed since (a score or price published since, a \
+correction), put an update in the list instead: {"update": true, "name": \
+"<the line's name as that edition listed it>", "url": "<its announcement \
+url>", "source": "<the page you read the change on>", "aa_score": "...", \
+"cost": "...", "kind": "...", "note": "<one clause: what changed>"}, with \
+only the figures you READ today and at most {updates_max} updates. /releases \
+shows it under that edition's line once this edition is sent, and nothing \
+else does: this edition's email does not carry it, and the past edition \
+never changes. A release may share the day with its own story or card. {"drop": true} \
+removes the section, this edition's updates included. When the reply doesn't \
+mention it, omit the field entirely.
 - Change FUNDING AND FELLOWSHIPS (opportunities readers can apply to, shown \
 right under the release register and kept on the /grants page; today's lines, \
 if any, are listed under CURRENT FUNDING AND FELLOWSHIPS, each with its id, \
@@ -2393,6 +2406,7 @@ def format_revise_user_prompt(
     icymi: list[dict] | None = None,
     releases: list[dict] | None = None,
     funding: list[dict] | None = None,
+    release_updates: list[dict] | None = None,
 ) -> str:
     lines = [
         f"Today's date: {config.editorial_today():%Y-%m-%d}.\n",
@@ -2602,15 +2616,21 @@ def format_revise_user_prompt(
     # third-party-derived spans → fenced (the url + name are the re-list match
     # key and must be echoed verbatim); the note is our own editor's prose →
     # unfenced.
-    if releases:
+    updates = [u for u in release_updates or [] if isinstance(u, dict)]
+    if releases or updates:
         lines.append(
             "\nCURRENT NOTABLE AI RELEASES (the one-line release register shown "
             "between the news and the quick takes; editable via the \"releases\" "
             "field — omit the field to keep them as-is; a replacement list must "
             "re-list every line that should remain by its url and name exactly "
-            "as shown, and a re-listed line keeps every field you omit):"
+            "as shown, and a re-listed line keeps every field you omit; an entry "
+            "marked update: true is an update to a past edition's line, for "
+            "/releases only, kept only when re-listed as an update with its url, "
+            "name, note and source; re-listed from the same source it keeps any "
+            "figure you omit, and from another source it gives only the figures "
+            "you restate):"
         )
-        for i, e in enumerate(releases, 1):
+        for i, e in enumerate(releases or [], 1):
             if not isinstance(e, dict):
                 continue
             lines.append(
@@ -2621,6 +2641,18 @@ def format_revise_user_prompt(
                 f"   cost: {_fence(e.get('cost') or '', limit=80)}\n"
                 f"   kind: {_fence(e.get('kind') or '', limit=32)}\n"
                 f"   note: {(e.get('note') or '').strip()}"
+            )
+        for i, u in enumerate(updates, len(releases or []) + 1):
+            lines.append(
+                f"---\n{i}. update: true (to the line our {u.get('listed_on')} edition "
+                "listed)\n"
+                f"   name: {_fence(u.get('name') or '', limit=120)}\n"
+                f"   url: {_fence(u.get('url') or '', limit=URL_FENCE_LIMIT)}\n"
+                f"   source: {_fence(u.get('source_url') or '', limit=URL_FENCE_LIMIT)}\n"
+                f"   aa_score: {_fence(u.get('aa_score') or '', limit=60)}\n"
+                f"   cost: {_fence(u.get('cost') or '', limit=80)}\n"
+                f"   kind: {_fence(u.get('kind') or '', limit=32)}\n"
+                f"   note: {(u.get('note') or '').strip()}"
             )
 
     # The "Funding and Fellowships" lines as they stand (none drawn, no
@@ -3538,6 +3570,7 @@ def assembly_system_prompt(target: int) -> str:
         .replace("{qt_max}", str(config.QUICK_TAKES_MAX))
         .replace("{icymi_max}", str(config.ICYMI_MAX))
         .replace("{releases_max}", str(config.RELEASES_MAX))
+        .replace("{updates_max}", str(config.RELEASE_UPDATES_MAX))
         .replace("{blurb_links}", str(config.BLURB_MAX_INLINE_LINKS))
         .replace("{passed_over_max}", str(config.PASSED_OVER_MAX))
     )
@@ -3552,6 +3585,7 @@ def revise_system_prompt(blurb_links: int, vibes_links: int) -> str:
         # The card cap is config-only (no caller passes it): the parser
         # enforces QUICK_TAKES_REVISE_MAX, so the prompt states that number.
         .replace("{qt_revise_max}", str(config.QUICK_TAKES_REVISE_MAX))
+        .replace("{updates_max}", str(config.RELEASE_UPDATES_MAX))
         .replace("{vibes_links_rule}",
                  REVISE_VIBES_LINKS_RULE.replace("{vibes_links}", str(vibes_links))
                  if vibes_links > 0 else REVISE_VIBES_NO_LINKS_RULE)

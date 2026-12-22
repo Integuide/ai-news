@@ -3,7 +3,12 @@
   "mcpServers": {
     "integuide-ai-news": {
       "type": "streamable-http",
-      "url": "https://news.integuide.com/mcp"
+      "url": "https://news.integuide.com/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": { "type": "none" }
+        }
+      }
     }
   }
 }

@@ -804,6 +804,13 @@ RELEASES_REVISE_MAX = (
     max(RELEASES_MAX, int(os.getenv("AI_RELEASES_REVISE_MAX", "8")))
     if RELEASES_MAX > 0 else 0
 )
+# Updates to a release a PAST edition listed (a score or price published
+# since, a correction), which /releases shows under the original line once
+# this edition is sent: at most this many an edition, on assembly or revise,
+# beside the day's own lines. 0 turns updates off; so does RELEASES_MAX=0.
+RELEASE_UPDATES_MAX = (
+    max(0, int(os.getenv("AI_RELEASE_UPDATES_MAX", "3"))) if RELEASES_MAX > 0 else 0
+)
 # How many of the highest-scored news candidates the assembly editor leaves
 # out get a few-word reason ("passed_over") — reviewer-only, rendered under
 # each entry of the preview's REJECTED STORIES appendix (2026-10-25: a
@@ -1349,9 +1356,15 @@ BROWSER_TLS_FALLBACK = _env_bool("AI_BROWSER_TLS_FALLBACK", True)
 # public archive.
 #
 # The domain-verification token the OpenAI plugin submission portal shows,
-# served at /.well-known/openai-apps-challenge (unset → 404). Not a secret:
-# it only proves we control the domain, and the portal reads it publicly.
-OPENAI_APPS_CHALLENGE = (os.getenv("OPENAI_APPS_CHALLENGE") or "").strip()
+# served at /.well-known/openai-apps-challenge (empty → 404). Not a secret:
+# it only proves we control the domain, and the portal reads it publicly. So
+# it ships in code: a PR puts the portal's token in OPENAI_APPS_CHALLENGE_TOKEN
+# and the next deploy serves it, with no hand edit of the droplet's .env (a
+# root step, DEPLOY.md Part 13). An OPENAI_APPS_CHALLENGE env var still wins.
+OPENAI_APPS_CHALLENGE_TOKEN = ""
+OPENAI_APPS_CHALLENGE = (
+    os.getenv("OPENAI_APPS_CHALLENGE") or OPENAI_APPS_CHALLENGE_TOKEN
+).strip()
 # The delivery loop in the web process (off in the test suite — conftest).
 MCP_EVENTS_DISPATCH = _env_bool("MCP_EVENTS_DISPATCH", True)
 MCP_EVENTS_POLL_S = max(5, int(os.getenv("MCP_EVENTS_POLL_S", "60")))

@@ -10,9 +10,9 @@ any past day, a timeline of editions, full-text search, the raw feed
 Protocol: the official ``mcp`` SDK's low-level ``Server`` behind its
 ``StreamableHTTPSessionManager``, which serves BOTH protocol eras on one
 endpoint — the 2025 handshake (``initialize``; what claude.ai and most
-clients still send) and 2026-07-28 (stateless, ``server/discover``; what
-ChatGPT needs for MCP Events). Stateless + JSON responses: every request
-stands alone, nothing streams.
+clients still send) and 2026-07-28 (stateless, ``server/discover``). Both
+advertise MCP Events, which ChatGPT takes over either. Stateless + JSON
+responses: every request stands alone, nothing streams.
 
 No authentication: the data is the public archive. The MCP Events draft
 reserves webhook subscriptions for authenticated principals; without one,
@@ -28,7 +28,7 @@ stateless path would otherwise hold a GET open as an SSE stream that never
 sends anything.
 
 Also here: ``/.well-known/openai-apps-challenge`` (the OpenAI submission
-portal's domain-verification token, from ``OPENAI_APPS_CHALLENGE``),
+portal's domain-verification token, ``config.OPENAI_APPS_CHALLENGE``),
 ``/llms.txt`` (the site described for AI agents) and ``/connect`` (how a
 person adds the server to their assistant — the directories' documentation
 URL).
@@ -175,13 +175,16 @@ async def _events_unsubscribe(ctx: ServerRequestContext, params: _EventsParams) 
 
 
 async def _advertise_events(ctx: ServerRequestContext, call_next):
-    """Server middleware: put ``events`` in the capabilities ``server/discover``
-    returns (OpenAI: "Add events to the capabilities returned by its
-    server/discover response"). The SDK has no events capability of its own
-    and drops unknown fields from the typed capabilities, so it goes on the
-    serialised result."""
+    """Server middleware: put ``events`` in the capabilities that ``initialize``
+    and ``server/discover`` return. OpenAI's MCP Events guide (read 2026-12-21)
+    says ChatGPT takes events over either era: "For MCP versions that use
+    initialization, add events to the capabilities returned by the initialize
+    response"; until then only ``server/discover`` carried it, so a ChatGPT
+    that connected with ``initialize`` saw no events. The SDK has no events
+    capability of its own and drops unknown fields from the typed
+    capabilities, so it goes on the serialised result."""
     result = await call_next(ctx)
-    if ctx.method == "server/discover":
+    if ctx.method in ("initialize", "server/discover"):
         if hasattr(result, "model_dump"):
             result = result.model_dump(by_alias=True, exclude_none=True)
         if isinstance(result, dict):
@@ -372,9 +375,10 @@ Connectors</strong>.</p>
 <h3>Claude Code</h3>
 <pre><code>claude mcp add --transport http integuide-ai-news {base}/mcp</code></pre>
 <h3>ChatGPT</h3>
-<p>Look for <strong>Integuide AI News</strong> in ChatGPT's plugin directory.
-Developers can also add the server address directly with developer mode
-turned on.</p>
+<p>In ChatGPT, open <strong>Plugins</strong>, choose <strong>+</strong> then
+<strong>Add custom MCP server</strong>, paste the server address above, leave
+authentication off and choose <strong>Create as a plugin</strong>. Your account
+or workspace may not allow custom servers.</p>
 <h3>Other assistants</h3>
 <p>Any MCP client that supports the Streamable HTTP transport can use the
 server address above.</p>
@@ -392,9 +396,9 @@ last hours or days, uncurated.</li>
 </ul>
 
 <h2>Get told about new editions</h2>
-<p>In ChatGPT, in a Work chat with the plugin enabled, ask: <em>"Tell me when
-a new Integuide AI News edition is published"</em>, or add a topic:
-<em>"…whenever it covers AI chips"</em>. In Claude, create a scheduled task:
+<p>In ChatGPT, where it offers notifications, ask with the plugin enabled:
+<em>"Tell me when a new Integuide AI News edition is published"</em>, or add a
+topic: <em>"…whenever it covers AI chips"</em>. In Claude, create a scheduled task:
 <em>"Every weekday at 10am, use Integuide AI News to get the latest edition and
 summarise anything about AI policy."</em></p>
 

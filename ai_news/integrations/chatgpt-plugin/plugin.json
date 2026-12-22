@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "integuide-ai-news",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Read and search Integuide AI News: a daily digest of the most important AI developments and a day-by-day archive of what happened in AI since mid-2026.",
   "author": {
     "name": "Integuide",
@@ -15,7 +15,7 @@
       "interface": {
         "displayName": "Integuide AI News",
         "shortDescription": "Daily AI news and archive",
-        "longDescription": "Integuide AI News is a daily digest of the most important developments in AI: frontier model releases, notable research, AI policy, safety and governance. Each story comes with a short explanation of why it matters and links to its sources, and every edition is sent to a person for review before it is published.\n\nWith this plugin you can:\n- Read today's edition, or the edition for any past date.\n- Get a timeline of what happened in AI over a week, a month or longer.\n- Search every past edition to find when something happened or how a story developed, including a register of notable model releases.\n- Browse the raw feed of every AI-related item the digest collected in the last few hours or days, for breadth beyond the curated edition.\n- In Work chats, ask to be notified when a new edition is published, optionally only when it covers a topic you care about.\n\nThe plugin is read-only and needs no account. Summaries are AI-generated; the linked sources are authoritative. The archive starts in mid-2026, and editions are published once a day, Sydney time.",
+        "longDescription": "Integuide AI News is a daily digest of the most important developments in AI: frontier model releases, notable research, AI policy, safety and governance. Each story comes with a short explanation of why it matters and links to its sources, and every edition is sent to a person for review before it is published.\n\nWith this plugin you can:\n- Read today's edition, or the edition for any past date.\n- Get a timeline of what happened in AI over a week, a month or longer.\n- Search every past edition to find when something happened or how a story developed, including a register of notable model releases.\n- Browse the raw feed of every AI-related item the digest collected in the last few hours or days, for breadth beyond the curated edition.\n- Where ChatGPT supports notifications, ask to be told when a new edition is published, optionally only when it covers a topic you care about.\n\nThe plugin is read-only and needs no account. Integuide AI News is assembled and edited by AI; the linked sources are authoritative. The archive starts in mid-2026, and editions are published once a day, Sydney time.",
         "developerName": "Integuide",
         "category": "News",
         "capabilities": [
@@ -92,7 +92,7 @@
         "commerce_description": "This plugin does not sell products or process payments. Integuide AI News is free."
       },
       "publication": {
-        "release_notes": "Initial release: today's edition, any past edition, a timeline of editions over a period, full-text archive search (with a notable-releases section), the raw feed, and an edition.published event for notifications in Work chats."
+        "release_notes": "Initial release: today's edition, any past edition, a timeline of editions over a period, full-text archive search (with a notable-releases section), the raw feed, and an edition.published event, so that where ChatGPT supports notifications it can tell you when a new edition is published."
       }
     }
   }

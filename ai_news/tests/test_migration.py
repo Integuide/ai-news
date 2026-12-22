@@ -70,6 +70,8 @@ def test_migration_upgrade_and_downgrade(tmp_path):
     assert "releases" in issue_cols
     # 0042 added the edition's Funding and Fellowships snapshot to issues.
     assert "funding" in issue_cols
+    # 0045 added what an edition adds to a past release on /releases.
+    assert "release_updates" in issue_cols
     # 0033 added Claude's Vibes' inline-link spans to issues.
     assert "vibes_spans" in issue_cols
     assert "lighter_side" in item_cols

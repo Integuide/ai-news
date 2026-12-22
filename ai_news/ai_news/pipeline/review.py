@@ -98,6 +98,8 @@ from ai_news.pipeline.assemble import (
     covered_urls,
     listed_release_keys,
     quick_take_dedup_key,
+    release_update_key,
+    release_update_targets,
     exclude_sent_snapshots,
     release_items,
     sent_snapshot_keys,
@@ -778,6 +780,36 @@ def _render_quiet_checkins_section(issue: Issue) -> str:
     return "\n".join(lines + blocks).rstrip()
 
 
+def _render_release_updates_section(issue: Issue) -> str:
+    """The reviewer's view of this edition's updates to past releases
+    (``Issue.release_updates``), or "" when it has none. They reach readers
+    only on /releases, under the past edition's line, once this edition is
+    sent; the email above doesn't carry them, so this is the one place the
+    reviewer sees them before they go public."""
+    updates = [u for u in issue.release_updates or [] if isinstance(u, dict)]
+    if not updates:
+        return ""
+    lines = [
+        "─" * 60,
+        "RELEASE UPDATES (for /releases only — not in the email above)",
+        "Each is added under the release's line from a past edition once this",
+        "edition is sent; that edition itself never changes. Reply to drop one",
+        "or to correct it.",
+        "",
+    ]
+    for i, u in enumerate(updates, 1):
+        facts = [f"{label}: {u[key]}" for label, key in
+                 (("Score", "aa_score"), ("Price", "cost"), ("Kind", "kind")) if u.get(key)]
+        lines += [
+            f"{i}. {u.get('name')} (listed {u.get('listed_on')})",
+            f"   What changed: {u.get('note')}",
+            *([f"   {' · '.join(facts)}"] if facts else []),
+            f"   Read on: {u.get('source_url')}",
+            "",
+        ]
+    return "\n".join(lines).rstrip()
+
+
 def _render_funding_check_section(issue: Issue) -> str:
     """The reviewer-only funding audit: each "Funding and Fellowships" line
     with its opportunity id and the page's own sentence (or "" when the
@@ -981,6 +1013,9 @@ def render_preview(
     funding_section = _render_funding_check_section(issue)
     if funding_section:
         text += "\n\n" + funding_section
+    updates_section = _render_release_updates_section(issue)
+    if updates_section:
+        text += "\n\n" + updates_section
     if quick is not None:
         text += "\n\n" + _render_quick_take_candidates_section(issue, quick, covered,
                                                                listed, seen)
@@ -2466,6 +2501,9 @@ async def apply_feedback(
             # The release register as it stands, so a reply can add, drop, or
             # correct a line ("add Model X to the releases", "the cost is wrong").
             releases=issue.releases if isinstance(issue.releases, list) else None,
+            # Its updates to past releases, so a reply can drop or correct one.
+            release_updates=(issue.release_updates
+                             if isinstance(issue.release_updates, list) else None),
             # The funding lines with their ids, so a reply can remove one,
             # reword one, or have its page read again ("the date on the second
             # funding line is wrong").
@@ -2908,15 +2946,26 @@ async def apply_feedback(
     # the register via assembly's attach helper — ids span everything the call
     # saw, a current line is re-listed by url + name and keeps every field it omits,
     # and a release a past edition listed is refused with the edition named.
+    # The list carries the updates to past releases too (an entry marked
+    # "update"), so a replacement that leaves one out drops it, and says so.
     if result.releases is not None:
+        def _update_keys() -> set[str]:
+            return {release_update_key(u) for u in issue.release_updates or []
+                    if isinstance(u, dict)}
+
+        had_updates = _update_keys()
         if result.releases.get("drop"):
             issue.releases = None
+            issue.release_updates = None
         else:
             previous = issue.releases if isinstance(issue.releases, list) else None
+            picks = result.releases.get("items", [])
             _attach_releases(
-                issue, result.releases.get("items", []), snapshot_pool,
+                issue, picks, snapshot_pool,
                 await listed_release_keys(session),
                 stage="revise", previous=previous,
+                targets=(await release_update_targets(session)
+                         if any(p.update for p in picks) else None),
             )
             if issue.releases is None and previous:
                 logger.warning(
@@ -2924,6 +2973,13 @@ async def apply_feedback(
                     "keeping the previous %d", len(previous),
                 )
                 issue.releases = previous
+        gone = len(had_updates - _update_keys())
+        if gone:
+            note_anomaly("revise", f"{gone} release update{'s' if gone > 1 else ''} this "
+                                   "edition had for /releases "
+                                   f"{'are' if gone > 1 else 'is'} not in the revised "
+                                   "list (left out, or refused as noted), so /releases "
+                                   f"will not show {'them' if gone > 1 else 'it'}")
     # Funding and Fellowships patch (docs/funding.md, "The editor's changes"),
     # in this revise's own commit, each part filing the note the ack shows
     # beside the editor's account (ours: numbers, ids, outcomes and dates).

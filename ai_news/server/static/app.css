@@ -299,13 +299,18 @@ ul.hits li.hit-more { border-left-color: transparent; padding-top: 0; font-famil
   flex: none; font-family: var(--mono); font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase;
   color: var(--muted); border: 1px solid var(--rule); padding: 2px 7px;
 }
-.timeline p.rel-note { margin: 6px 0 0; font-size: 17px; line-height: 1.5; color: var(--ink-soft); }
+.timeline p.rel-note { margin: 6px 0 0; font-size: 17px; line-height: 1.5; color: var(--ink-soft); overflow-wrap: anywhere; }
 .timeline p.rel-facts {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 22px; margin: 9px 0 0;
-  font-family: var(--mono); font-size: 12.5px; color: var(--ink);
+  font-family: var(--mono); font-size: 12.5px; color: var(--ink); overflow-wrap: anywhere;
 }
 .timeline .rel-label { font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .timeline .rel-thread { color: var(--accent-d); text-underline-offset: 3px; }
+/* What a later edition added to a release: under its launch-day facts, set
+   off by a rule at the left so the two never read as one line. */
+.timeline .rel-update { margin: 12px 0 0; padding: 1px 0 1px 12px; border-left: 2px solid var(--rule); }
+.timeline .rel-update p.rel-note { margin-top: 3px; font-size: 15.5px; }
+.timeline .rel-update .rel-kind { padding: 1px 6px; }
 
 /* --- Funding list (/grants) ------------------------------------------------ */
 

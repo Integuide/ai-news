@@ -44,6 +44,7 @@ from datetime import date, datetime, time as dt_time, timedelta, timezone
 from email.utils import format_datetime, parsedate_to_datetime
 from html import escape as html_escape
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -272,19 +273,40 @@ async def archive(session: AsyncSession = Depends(get_session, scope="function")
 
 async def _release_editions(session: AsyncSession) -> list:
     """The visible editions that list at least one release, newest first, as
-    ``(id, run_date, releases)`` rows: the timeline needs nothing else, and an
+    ``(id, run_date, releases)`` rows (``SimpleNamespace``, the lines copied
+    with their ``updates``): the timeline needs nothing else, and an
     edition's other columns (its cards, check-ins and column) are the bulk of
     the row. A register is a JSON list, so "non-empty" is decided in Python by
-    ``_issue_releases``, the rule every surface that shows a register shares."""
+    ``_issue_releases``, the rule every surface that shows a register shares.
+
+    Each line carries, as ``updates``, what later visible editions added to
+    it (``Issue.release_updates``, oldest first, each with ``updated_on``),
+    on copies: the stored snapshots are never touched. An update reaches the
+    page only once the edition that made it is visible, and only under the
+    line it names (its ``listed_on`` date and ``assemble.release_update_key``)."""
+    from ai_news.pipeline.assemble import release_update_key
+
     rows = (
         await session.execute(
-            select(Issue.id, Issue.run_date, Issue.releases)
+            select(Issue.id, Issue.run_date, Issue.releases, Issue.release_updates)
             .where(*_visible_conditions())
             .order_by(desc(Issue.run_date), desc(Issue.created_at))
             .limit(_MAX_ISSUES)
         )
     ).all()
-    return [row for row in rows if _issue_releases(row)]
+    updates: dict[tuple[str, str], list[dict]] = {}
+    for row in reversed(rows):  # oldest first
+        for u in row.release_updates if isinstance(row.release_updates, list) else []:
+            if isinstance(u, dict) and u.get("listed_on"):
+                updates.setdefault((str(u["listed_on"]), release_update_key(u)), []).append(
+                    dict(u, updated_on=row.run_date))
+    return [
+        SimpleNamespace(id=row.id, run_date=row.run_date, releases=[
+            dict(e, updates=updates.get((row.run_date.isoformat(), release_update_key(e)), []))
+            for e in _issue_releases(row)
+        ])
+        for row in rows if _issue_releases(row)
+    ]
 
 
 def _releases_description(editions: list) -> str:

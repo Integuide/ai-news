@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlparse
 
@@ -493,6 +493,104 @@ async def listed_release_keys(session: AsyncSession) -> dict[str, date]:
     return listed
 
 
+_UPDATE_FIGURES = ("aa_score", "cost", "kind")
+
+
+@dataclass
+class UpdateTargets:
+    """What an update to a past release is checked against
+    (:func:`release_update_targets`): ``lines``, every line a visible edition
+    shows, as ``(run_date, entry)``, oldest first; ``shown``, what SENT
+    editions' updates already put under each line, by
+    :func:`release_update_key`: ``{"figures": {field: fact}, "pages": {page
+    key}}``, a later update's figure replacing an earlier one's."""
+
+    lines: list[tuple[date, dict]]
+    shown: dict[str, dict] = field(default_factory=dict)
+
+
+def _str_field(d: dict, key: str) -> str:
+    v = d.get(key)
+    return v if isinstance(v, str) else ""
+
+
+def release_update_key(line: dict, source_url: str | None = "") -> str:
+    """One past line's identity for its updates (its announcement and name,
+    as that edition stored them), with the source page when given: one
+    update per line and page. A stored value that is not text counts as
+    empty, so a row nobody's code wrote can't break a reader."""
+    key = (f"{coverage_key(_str_field(line, 'url'))}"
+           f"#{release_name_key(_str_field(line, 'name'))}")
+    return f"{key}|{coverage_key(source_url)}" if source_url else key
+
+
+def _figure_fact(name: str, value) -> str:
+    """A figure as the fact it states, so wording can't make a repeat look
+    new: a score or a price is its numbers in order ("AA Intelligence Index:
+    71" and "AA Index 71" are both "71"; "$0.30 / $3" and "$0.3/$3.00" both
+    "0.3 3"), and a kind (or a figure with no number) its letters and
+    digits, lowercased."""
+    text = value if isinstance(value, str) else ""
+    if name != "kind":
+        nums = re.findall(r"\d+(?:\.\d+)?", text.replace(",", ""))
+        if nums:
+            return " ".join(n.rstrip("0").rstrip(".") if "." in n else n for n in nums)
+    return re.sub(r"[^a-z0-9]+", "", text.lower())
+
+
+def _figure_facts(d: dict) -> dict[str, str]:
+    return {k: fact for k in _UPDATE_FIGURES if (fact := _figure_fact(k, d.get(k)))}
+
+
+def update_is_new(line: dict, update: dict, shown: dict | None) -> bool:
+    """THE rule for whether an update adds anything: it must change what
+    /releases already shows for the line. With figures, at least one must
+    state another fact than the line shows now (its launch-day figure, or
+    the latest a sent update gave); with none (a correction in words), its
+    page must not be one an earlier update to the line was read on."""
+    shown = shown or {}
+    given = _figure_facts(update)
+    if given:
+        now = {**_figure_facts(line), **shown.get("figures", {})}
+        return any(now.get(k) != v for k, v in given.items())
+    return coverage_key(_str_field(update, "source_url")) not in shown.get("pages", set())
+
+
+async def release_update_targets(session: AsyncSession) -> UpdateTargets:
+    """The lines an update may name and the updates already made. Lines are
+    the VISIBLE editions' (``visibility.visible_conditions``): /releases shows
+    an update under its line, so a line no reader sees takes none. Updates
+    already made are every SENT edition's. Read only on a day the editor
+    proposed an update."""
+    from ai_news.visibility import visible_conditions
+
+    rows = (
+        await session.execute(
+            select(Issue.run_date, Issue.releases)
+            .where(*visible_conditions(), Issue.releases.is_not(None))
+            .order_by(Issue.run_date)
+        )
+    ).all()
+    lines = [(run_date, e) for run_date, entries in rows
+             for e in (entries if isinstance(entries, list) else [])
+             if isinstance(e, dict) and _str_field(e, "url").strip()]
+    shown: dict[str, dict] = {}
+    made = (
+        await session.execute(
+            select(Issue.run_date, Issue.release_updates)
+            .where(Issue.status == IssueStatus.SENT, Issue.release_updates.is_not(None))
+            .order_by(Issue.run_date)
+        )
+    ).all()
+    for _run_date, updates in made:
+        for u in updates if isinstance(updates, list) else []:
+            if isinstance(u, dict):
+                seen = shown.setdefault(release_update_key(u), {"figures": {}, "pages": set()})
+                seen["figures"].update(_figure_facts(u))
+                seen["pages"].add(coverage_key(_str_field(u, "source_url")))
+    return UpdateTargets(lines=lines, shown=shown)
+
+
 def _release_host(url: str | None) -> str:
     """A line's host for OUR anomaly text (never the model-written name)."""
     try:
@@ -509,8 +607,12 @@ def _attach_releases(
     *,
     stage: str = "assembly",
     previous: list[dict] | None = None,
+    targets: UpdateTargets | None = None,
 ) -> None:
-    """Snapshot the editor's "Notable AI Releases" lines onto ``issue.releases``.
+    """Snapshot the editor's "Notable AI Releases" lines onto ``issue.releases``,
+    and its updates to past releases onto ``issue.release_updates``
+    (:func:`_attach_release_updates`, against ``targets``; with none given,
+    every update is refused).
 
     ``picks`` are validated ``ReleasePick``s (optionally a pool ``item_id``
     resolved via ``by_id`` — its row fills the url the entry left blank and
@@ -534,6 +636,11 @@ def _attach_releases(
     told (#677 review). An empty result leaves the column None ("no
     section").
     """
+    _attach_release_updates(
+        issue, [p for p in picks or [] if p is not None and p.update], by_id, targets,
+        stage=stage,
+    )
+    picks = [p for p in picks or [] if p is not None and not p.update]
     current = [e for e in previous or [] if isinstance(e, dict) and e.get("url")]
     relisted: set[int] = set()
     entries: list[dict] = []
@@ -609,7 +716,8 @@ def _attach_releases(
             note_anomaly(
                 stage,
                 "a notable-releases line was dropped: our "
-                f"{ran_on.isoformat()} edition already listed that release ({host})",
+                f"{ran_on.isoformat()} edition already listed that release ({host}); "
+                "what has changed since can go in as an update to that line",
             )
             continue
         # A past line from the same post under ANOTHER name is kept — one post
@@ -680,6 +788,99 @@ def _attach_releases(
     # that listed none): a silent zero hid a thin edition on 2026-10-08.
     logger.info("Notable AI Releases for %s: %d line%s", issue.run_date,
                 len(entries), "" if len(entries) == 1 else "s")
+
+
+def _attach_release_updates(
+    issue: Issue,
+    picks: list,
+    by_id: dict[str, Item],
+    targets: UpdateTargets | None,
+    *,
+    stage: str = "assembly",
+) -> None:
+    """Snapshot the editor's updates to past releases onto
+    ``issue.release_updates`` (None when it keeps none): each the line a
+    visible edition shows that ``assemble.match_release_line`` finds for the
+    update's url and name, stored under that line's own name and url, with
+    the figures and note the editor gave and the page it read them on (its
+    ``source_url``, or the pool row ``item_id`` names). /releases shows it
+    under that line once this edition is visible; nothing else reads it, so
+    no sent edition changes.
+
+    The update's own name must be the line's (``match_release_line`` with
+    the update's note, so its rename reading never applies): one post can
+    announce two models, and an update to the one no edition listed is not
+    an update to its sibling.
+
+    An edition holds one update per line. On revise, the update the edition
+    had for the line (``previous``) lends the figures the editor left out
+    when the page is the same, as a re-listed line does ("" takes one off);
+    read on another page it replaces it, and its figures are not carried
+    over (they were read on the old page), with a note saying so.
+
+    Dropped, each with a WARNING and a reviewer-visible ``stage`` anomaly:
+    an update no shown line matches (a release no edition listed is a new
+    line, not an update), a second update to one line, one that changes
+    nothing /releases already shows for the line (:func:`update_is_new`),
+    and an item id outside the pool. On revise a new or changed update
+    files a note too, so the ack names it.
+    """
+    lines = targets.lines if targets is not None else []
+    entries = [e for _, e in lines]
+    listed_on = {id(e): d for d, e in lines}
+    previous = {release_update_key(u): u
+                for u in (issue.release_updates or []) if isinstance(u, dict)}
+    out: list[dict] = []
+    used: set[int] = set()
+    for pick in picks:
+        host = _release_host(pick.url)
+        item = by_id.get(pick.item_id) if pick.item_id else None
+        if pick.item_id and item is None:
+            reason = "it named an item id outside the pool"
+        else:
+            source = strip_tracking_params(
+                (pick.source_url or (item.url if item is not None else "") or "").strip())
+            line = match_release_line(
+                {"url": pick.url, "thread_url": None, "name": pick.name, "note": pick.note},
+                entries,
+            )
+            stored = was = None
+            replaced = False
+            if line is not None:
+                was = previous.get(release_update_key(line))
+                replaced = was is not None and (
+                    coverage_key(_str_field(was, "source_url")) != coverage_key(source))
+                lend = {} if replaced else (was or {})
+                stored = {"name": line.get("name"), "url": line.get("url"),
+                          "listed_on": listed_on[id(line)].isoformat(),
+                          "note": pick.note, "source_url": source}
+                for key in _UPDATE_FIGURES:
+                    given = getattr(pick, key)
+                    stored[key] = (given if given is not None else lend.get(key)) or None
+            if line is None:
+                reason = ("no line a past edition shows matches it; a release no "
+                          "edition listed is a new line, not an update")
+            elif id(line) in used:
+                reason = "it is a second update to one line"
+            elif not update_is_new(line, stored, targets.shown.get(release_update_key(line))):
+                reason = ("it changes nothing /releases already shows for that line "
+                          "(the same figures, or a page an earlier update was read on)")
+            else:
+                reason = ""
+        if reason:
+            logger.warning("Notable AI Releases: update dropped — %s (%s)", reason, host)
+            note_anomaly(stage, f"a release update was dropped: {reason} ({host})")
+            continue
+        used.add(id(line))
+        out.append(stored)
+        if stage == "revise" and stored != was:
+            verb = ("added to" if was is None
+                    else "replaced, from another page (its figures not carried over), on"
+                    if replaced else "changed on")
+            note_anomaly(stage, f"a release update was {verb} our {stored['listed_on']} "
+                                f"edition's line ({host}); /releases shows it under that "
+                                "line once this edition is sent")
+    issue.release_updates = out or None
 
 
 def _attach_icymi(
@@ -2106,8 +2307,11 @@ async def assemble_issue(
     # share the day with its own story/card; refused only when a past
     # edition already listed the release (whole history, computed on demand).
     if result.releases:
-        _attach_releases(issue, result.releases, quick_by_id,
-                         await listed_release_keys(session))
+        _attach_releases(
+            issue, result.releases, quick_by_id, await listed_release_keys(session),
+            targets=(await release_update_targets(session)
+                     if any(p.update for p in result.releases) else None),
+        )
     else:
         logger.info("Notable AI Releases for %s: 0 lines", issue.run_date)
     # Snapshot the assembled draft BEFORE the revise pass can overwrite the issue

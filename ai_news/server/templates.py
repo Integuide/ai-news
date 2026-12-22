@@ -100,7 +100,7 @@ def _safe_url(url: str | None) -> str:
     scheme at render time too (``_esc`` blocks quote-breakouts but not a
     ``javascript:`` href). Non-http(s) collapses to a dead ``#``.
     """
-    u = (url or "").strip()
+    u = url.strip() if isinstance(url, str) else ""
     return u if u.lower().startswith(("http://", "https://")) else "#"
 
 
@@ -404,7 +404,7 @@ OPEN_SOURCE_FOOTER_HTML = (
 # out on purpose: it is every page's, and a footer change is not news about
 # this one. It lives here, not beside the page, because `archive_routes` (the
 # sitemap) does not import the MCP feature.
-CONNECT_UPDATED = "2026-11-24"
+CONNECT_UPDATED = "2026-12-21"
 
 # What the product is, for someone who has never seen the home page: the
 # product's name, then the maintainer's own description, the same words as the
@@ -914,7 +914,8 @@ def render_releases_page(editions) -> str:
 
     ``editions`` is the visible editions that carry a release register, newest
     first: anything with ``id``, ``run_date`` and ``releases`` (an ``Issue``,
-    or the three-column rows ``archive_routes._release_editions`` selects).
+    or the rows ``archive_routes._release_editions`` builds, whose lines
+    carry their later ``updates``).
     Grouped by month, then by day: the date stands once beside a day's
     releases, linked to that day's edition, and each release is a block
     (``_release_block``). Buttons under the intro jump to each month. A dated
@@ -954,7 +955,8 @@ def render_releases_page(editions) -> str:
         "a notable release, newest first. Scores are the Artificial Analysis "
         "Intelligence Index (AA Index) and prices are per million tokens, both "
         "as they stood on launch day; a release showing neither had none "
-        "published that day.</p>"
+        "published that day. What a later edition learned about a release is "
+        "added under it, dated, with its source.</p>"
         f"{jump}</div>"
     )
     if not months:
@@ -1737,20 +1739,8 @@ def _release_block(e: dict) -> str:
     """
     name_html, thread = _release_name_and_thread(e)
     kind = str(e.get("kind") or "").strip()
-    score = str(e.get("aa_score") or "").strip().replace("AA Intelligence Index", "AA Index")
-    cost = release_cost_text(str(e.get("cost") or "").strip()).removesuffix(" per MTok").strip()
-    # As _release_figures does for the one-line layout: a figure that only
-    # repeats the kind tag is printed once, as the tag.
-    if score.lower() == kind.lower():
-        score = ""
-    if cost.lower() == kind.lower():
-        cost = ""
     note = (e.get("note") or "").strip()
-    facts = []
-    if score:
-        facts.append(f'<span class="rel-fact"><span class="rel-label">Score</span> {_esc(score)}</span>')
-    if cost:
-        facts.append(f'<span class="rel-fact"><span class="rel-label">Price</span> {_esc(cost)}</span>')
+    facts = _release_block_facts(e, kind)
     if thread:
         facts.append(f'<a class="rel-thread" href="{_esc(thread)}"{_ext(thread)}>Launch thread</a>')
     return (
@@ -1760,7 +1750,50 @@ def _release_block(e: dict) -> str:
         + "</div>"
         + (f'<p class="rel-note">{_esc(note)}</p>' if note else "")
         + (f'<p class="rel-facts">{" ".join(facts)}</p>' if facts else "")
+        + "".join(_release_update(u, kind) for u in e.get("updates") or []
+                  if isinstance(u, dict))
         + "</article>"
+    )
+
+
+def _release_block_facts(e: dict, kind: str) -> list[str]:
+    """A release's (or an update's) score and price as labelled spans, the
+    long forms the intro explains shortened. As _release_figures does for the
+    one-line layout, a figure that only repeats the kind tag is left out."""
+    score = str(e.get("aa_score") or "").strip().replace("AA Intelligence Index", "AA Index")
+    cost = release_cost_text(str(e.get("cost") or "").strip()).removesuffix(" per MTok").strip()
+    facts = []
+    if score and score.lower() != kind.lower():
+        facts.append(f'<span class="rel-fact"><span class="rel-label">Score</span> {_esc(score)}</span>')
+    if cost and cost.lower() != kind.lower():
+        facts.append(f'<span class="rel-fact"><span class="rel-label">Price</span> {_esc(cost)}</span>')
+    return facts
+
+
+def _release_update(u: dict, kind: str) -> str:
+    """One update a later edition made to a release, inside its block: the
+    date it was made, what changed, the figures it gave (a new kind tag
+    shown as a tag) and the page it was read on. The launch-day line above it
+    stays as it was."""
+    when = u.get("updated_on")
+    label = f"Updated {when.day} {when:%b}" if isinstance(when, date) else "Updated"
+    listed = str(u.get("listed_on") or "")[:4]
+    if isinstance(when, date) and listed.isdigit() and int(listed) != when.year:
+        label += f" {when.year}"
+    new_kind = str(u.get("kind") or "").strip()
+    facts = _release_block_facts(u, new_kind or kind)
+    if new_kind and new_kind.lower() != kind.lower():
+        facts.insert(0, f'<span class="rel-kind">{_esc(new_kind)}</span>')
+    source = _safe_url(u.get("source_url"))
+    if source != "#":
+        facts.append(f'<a class="rel-thread" href="{_esc(source)}"{_ext(source)}>Source</a>')
+    note = str(u.get("note") or "").strip()
+    return (
+        '<div class="rel-update">'
+        f'<span class="rel-label">{_esc(label)}</span>'
+        + (f'<p class="rel-note">{_esc(note)}</p>' if note else "")
+        + (f'<p class="rel-facts">{" ".join(facts)}</p>' if facts else "")
+        + "</div>"
     )
 
 

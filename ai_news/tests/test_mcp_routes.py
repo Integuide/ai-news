@@ -97,6 +97,18 @@ def test_legacy_handshake_lists_the_tools(client):
     assert [t["name"] for t in tools] == list(mcp_tools.TOOLS)
 
 
+def test_legacy_initialize_advertises_events(client):
+    # OpenAI's MCP Events guide: a server that uses initialization puts events
+    # in the initialize capabilities; ChatGPT may connect in either era.
+    r = _legacy(client, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                       "clientInfo": {"name": "t", "version": "1"}})
+    caps = r.json()["result"]["capabilities"]
+    assert caps["events"] == {}
+    assert "tools" in caps
+    listed = _legacy(client, "events/list").json()["result"]["events"]
+    assert [e["name"] for e in listed] == ["edition.published"]
+
+
 def test_every_tool_is_annotated_read_only_with_a_title(client):
     tools = _modern(client, "tools/list").json()["result"]["tools"]
     for t in tools:
@@ -301,6 +313,7 @@ def test_events_subscribe_errors_carry_the_reason(client, webhook_capture):
 
 
 def test_openai_domain_challenge(client, monkeypatch):
+    monkeypatch.setattr(config, "OPENAI_APPS_CHALLENGE", "")
     assert client.get("/.well-known/openai-apps-challenge").status_code == 404
     monkeypatch.setattr(config, "OPENAI_APPS_CHALLENGE", "tok_abc123")
     r = client.get("/.well-known/openai-apps-challenge")
@@ -382,7 +395,7 @@ def test_connect_lastmod_moves_when_the_page_text_does():
     edited, and moving either one means editing both."""
     page = "\n".join([mcp_routes.CONNECT_TITLE, mcp_routes.CONNECT_DESCRIPTION, mcp_routes.CONNECT_HTML])
     digest = hashlib.sha256(page.encode("utf-8")).hexdigest()[:16]
-    assert (digest, templates.CONNECT_UPDATED) == ("85303a31760dabbe", "2026-11-24"), (
+    assert (digest, templates.CONNECT_UPDATED) == ("15d5c5eae616de53", "2026-12-21"), (
         "The /connect page's title, description or text changed, or templates.CONNECT_UPDATED did. "
         "Set CONNECT_UPDATED to the day the change ships, then put the new digest and that date "
         "in this test together."
