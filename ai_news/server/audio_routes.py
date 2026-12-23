@@ -123,6 +123,7 @@ async def podcast_page(session: AsyncSession = Depends(get_session, scope="funct
         templates.render_podcast_page(
             about=_about(), feed_url=f"{config.APP_BASE_URL}{feed.FEED_PATH}", episode=episode),
         description=_about(),
+        active="podcast",
         canonical=f"{config.APP_BASE_URL}{templates.LISTEN_PATH}",
     ), headers={"Cache-Control": _FEED_CACHE})
 

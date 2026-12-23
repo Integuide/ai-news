@@ -184,11 +184,12 @@ async def chat(
     effort: str | None = None,
     max_tokens: int = 64_000,
     timeout: float | None = None,
+    retries: int = _RETRIES,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> ChatResult:
     """One chat completion. Raises :class:`OpenRouterRefusal` on a refusal and
     :class:`OpenRouterError` on anything else that leaves no answer.
-    Connection failures and ``_RETRY_STATUSES`` are retried ``_RETRIES`` times
+    Connection failures and ``_RETRY_STATUSES`` are retried ``retries`` times
     first; a timeout never is (the client's, or a gateway's 408/504/524), nor
     a 200 that carried an ``error`` (it failed mid-generation, after the
     work). A 401/402/non-refusal 403 raises :class:`OpenRouterAccountError`.
@@ -213,7 +214,7 @@ async def chat(
 
     last = "no attempt"
     spent: dict = {}  # every attempt's reported usage, summed
-    for attempt in range(_RETRIES + 1):
+    for attempt in range(retries + 1):
         delay = _BACKOFF_S * (2 ** attempt)
         try:
             async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
@@ -248,10 +249,10 @@ async def chat(
                     delay = min(_RETRY_AFTER_CAP_S, max(delay, float(retry_after)))
                 except ValueError:
                     pass
-        if attempt < _RETRIES:
+        if attempt < retries:
             logger.info("OpenRouter %s: %s — retrying in %.0fs", model, last, delay)
             await asyncio.sleep(delay)
-    raise OpenRouterError(f"{last} after {_RETRIES + 1} attempts", usage=spent)
+    raise OpenRouterError(f"{last} after {retries + 1} attempts", usage=spent)
 
 
 def _result(payload: dict, model: str, spent: dict | None = None) -> ChatResult:

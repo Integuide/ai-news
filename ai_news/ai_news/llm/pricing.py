@@ -157,6 +157,9 @@ _RATES: dict[str, ModelRates] = {
     # far below it, so it is not modelled.
     "openai/gpt-6-luna": ModelRates(0.10, 0.50),
     "openai/gpt-6-sol": ModelRates(2.0, 10.0),
+    # Google, through OpenRouter (the podcast's listening check;
+    # openrouter.ai/api/v1/models, read 2026-12-23). Audio in is the text rate.
+    "google/gemini-helium": ModelRates(1.50, 7.50, cache_read_mult=0.05),
 }
 
 WEB_SEARCH_COST_PER_REQUEST = 10.0 / 1000  # $10 per 1,000 searches

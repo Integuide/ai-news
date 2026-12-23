@@ -21,7 +21,7 @@ it returns, what is sent to the voice engine, and what a podcast app gets:
 
 Offline + deterministic by default: the script is the stub's read-through and
 speech is placeholder tones (needs ffmpeg). WALKTHROUGH_LIVE=1 makes PART 2
-ask the real model once (about $0.25 on Opus 5.5); speech is never bought.
+ask the real model once (it prints the cost); speech is never bought.
 Output also lands in scripts/output/.
 
 Run:  python scripts/walkthrough_audio.py
@@ -318,7 +318,8 @@ def part5_http(issue_id) -> None:
         page = client.get(f"/archive/{issue_id}").text
         _write(f"  edition page, AUDIO_PUBLIC on : player={'<audio' in page} "
                f"footer link={'/podcast\">Podcast' in page}")
-        block(page[page.index('<div class="listen">'):page.index("</audio></div>") + 14])
+        player = page[page.index('<div class="listen">'):]
+        block(player[:player.index("</div>") + 6])
         public = client.get("/podcast.xml").text
         _write(f"  feed with AUDIO_PUBLIC on: itunes:block present -> {'itunes:block' in public}")
 

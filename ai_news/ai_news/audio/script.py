@@ -336,7 +336,7 @@ def strip_tags(text: str) -> str:
 
 def unbracket(text: str) -> str:
     """Make quoted text safe to voice: drop footnote markers like [1, 2], keep
-    editorial insertions like [virtual scientists] as plain words, so nothing
+    editorial insertions like [the author's] as plain words, so nothing
     is read as a direction."""
     return TAG.sub(r"\1", FOOTNOTE.sub("", text))
 

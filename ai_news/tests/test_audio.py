@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import random
 import re
 import shutil
 import uuid
@@ -44,8 +45,8 @@ needs_ffmpeg = pytest.mark.skipif(
     reason="assembling audio needs ffmpeg and ffprobe",
 )
 
-QUOTE = ("Data filtering alone is insufficient for open-weight safety [1, 2]. Attackers can "
-         "still fine-tune models on relevant data, or 10 billion [virtual scientists] can.")
+QUOTE = ("A strong lock is not enough for a corner shop [1, 2]. Thieves can "
+         "still climb in at the back, or 10 billion [very small ants] can.")
 OLD_EDITION = str(uuid.uuid4())
 
 
@@ -58,9 +59,9 @@ def _issue_cols(**over) -> dict:
         vibes_spans=[[{"t": "The first paragraph of "}, {"t": "the column", "u": "https://e/col"},
                       {"t": "."}], [{"t": "The second paragraph."}]],
         quick_takes=[
-            {"title": "t", "url": "https://x.com/robertwiblin/status/1", "quote": QUOTE,
-             "blurb": "His own paper painted too rosy a picture.", "author": "@robertwiblin",
-             "author_name": "Rob Wiblin"},
+            {"title": "t", "url": "https://x.com/robertweaver/status/1", "quote": QUOTE,
+             "blurb": "His own paper painted too rosy a picture.", "author": "@robertweaver",
+             "author_name": "Rob Weaver"},
             {"title": "t2", "url": "https://www.lesswrong.com/posts/q2",
              "quote": "A second post, in full.", "blurb": "", "author": "Mara Lindqvist"},
         ],
@@ -127,7 +128,7 @@ async def test_the_spoken_edition_carries_every_section_in_printed_order(session
     assert [(r.ref, r.name, r.kind) for r in d.releases] == [("r1", "Kimi K3.1", "open weights")]
     q1, q2 = d.quick_takes
     # An X post: the display name is the author, the handle is kept beside it.
-    assert (q1.ref, q1.author, q1.handle, q1.platform) == ("q1", "Rob Wiblin", "robertwiblin", "X")
+    assert (q1.ref, q1.author, q1.handle, q1.platform) == ("q1", "Rob Weaver", "robertweaver", "X")
     assert q1.quote == QUOTE and q1.note == "His own paper painted too rosy a picture."
     assert (q2.author, q2.handle, q2.platform) == ("Mara Lindqvist", None, "LessWrong")
     assert [(m.ref, m.first_published) for m in d.icymi] == [("m1", "First published February 2026")]
@@ -232,15 +233,15 @@ async def test_a_changed_quote_is_refused_however_small_the_change(session, chan
     ("It said “done.” Then mor…", ["It said “done.”", "It said “done.” Then mor"]),
     ("@a One. Two tr…", ["One.", "One. Two tr", "@a One.", "@a One. Two tr"]),
     ("https://only.example", []),
-    # Real cards, 21 and 22 November 2026: bullets and links on lines, the
+    # Shaped like cards of November 2026: bullets and links on lines, the
     # digest's own "…" at both ends, quotation marks inside.
-    ("Today in AI science:\n * Generalized Riemann Hypothesis: https://t.co/M9T9rdQtFb\n"
-     " * unforced euler https://t.co/P4IRANZU1v\n * unforced Navier-Stokes blowup",
-     ["Today in AI science:\nGeneralized Riemann Hypothesis:\nunforced euler\nunforced Navier-Stokes blowup"]),
-    ("…Frontier AI agent time horizons are now doubling. Seems faster than in February.…",
-     ["Frontier AI agent time horizons are now doubling. Seems faster than in February."]),
-    ("Koray reveals compute “is under the control of the agents”.\n\n“Of course, we have a loop.”…",
-     ["Koray reveals compute “is under the control of the agents”.\n\n“Of course, we have a loop.”"]),
+    ("Today in the kitchen:\n * A Very Large Teapot: https://t.co/AAAAAAAAAA\n"
+     " * plain scones https://t.co/BBBBBBBBBB\n * plain jam-filled scones",
+     ["Today in the kitchen:\nA Very Large Teapot:\nplain scones\nplain jam-filled scones"]),
+    ("…Our tea rounds are now getting longer. Seems slower than in spring.…",
+     ["Our tea rounds are now getting longer. Seems slower than in spring."]),
+    ("Jo says the kettle “is under the care of the interns”.\n\n“Of course, we have a spare.”…",
+     ["Jo says the kettle “is under the care of the interns”.\n\n“Of course, we have a spare.”"]),
     ("Rated ⭐ 5\u200d✅ - - up 20°C", ["Rated 5 - - up 20°C"]),
     # A stop that ends no sentence, a year in brackets, a point in ".NET".
     ("It beat all on every test. It did so at approx. half the cos…", ["It beat all on every test.", "It beat all on every test. It did so at approx. half the cos"]),
@@ -537,9 +538,9 @@ async def test_a_number_is_only_the_editions_own(session):
 
 
 @pytest.mark.parametrize("intro,announced", [
-    ("First, Rob Wiblin on X. A frank admission.", False),
-    ("First, Rob Wiblin on X, answering Mara Lindqvist.", False),  # named, among others
-    ("First, wiblin, from X.", False),  # one word of the name is enough
+    ("First, Rob Weaver on X. A frank admission.", False),
+    ("First, Rob Weaver on X, answering Mara Lindqvist.", False),  # named, among others
+    ("First, weaver, from X.", False),  # one word of the name is enough
     ("Next, Mara Lindqvist on LessWrong. A frank admission.", True),
     ("First, Sam Altman on X.", True),  # on no card
     ("🔥🔥", True),
@@ -554,20 +555,20 @@ async def test_a_quote_always_follows_its_own_authors_name(session, intro, annou
     assert any("didn't name its author" in w for w in rep.warnings) is announced
     assert _announced(scr, d)[0] == ("q1", True, True)
     lines = [s.text for s in scr.segments if s.role == "narrator" and s.ref == "q1"]
-    assert lines == ([intro, "Rob Wiblin on X."] if announced else [intro])
+    assert lines == ([intro, "Rob Weaver on X."] if announced else [intro])
 
 
 async def test_a_name_is_looked_for_in_every_line_of_the_introduction(session):
     d = await _digest(session)
     reply = _reply_from(sm.stub_script(d))["segments"]
     at = _first(reply, "narrator", "q1")
-    reply[at]["text"] = "First, Rob Wiblin on X."
+    reply[at]["text"] = "First, Rob Weaver on X."
     reply.insert(at + 1, _seg("narrator", "q1", "It is an answer to Mara Lindqvist."))
     reply.insert(at + 2, _seg("narrator", "q1", "And he writes:"))
     scr, rep = sm.parse_reply({"segments": json.loads(json.dumps(reply))}, d)
     assert rep.ok and not rep.warnings
     # A comment after the quote, and the next card's introduction, start afresh.
-    reply.insert(_first(reply, "quote", "q1") + 1, _seg("narrator", "q1", "Rob Wiblin said so."))
+    reply.insert(_first(reply, "quote", "q1") + 1, _seg("narrator", "q1", "Rob Weaver said so."))
     reply[_first(reply, "narrator", "q2")]["text"] = "And another."
     scr, rep = sm.parse_reply({"segments": json.loads(json.dumps(reply))}, d)
     assert rep.ok and [w for w in rep.warnings if "q2" in w], rep.warnings
@@ -618,8 +619,8 @@ def test_whether_an_introduction_names_a_card(author, handle, source, intro, nam
     ("Daniel Litt", "Daniel_Kokotajlo", "Daniel Kokotajlo on LessWrong.", False),
     ("Daniel_Kokotajlo", "Daniel Litt", "Daniel Kokotajlo on LessWrong, replying to Daniel Litt.", True),
     ("Kyle Moreno", "Kyle O‘Hara", "Kyle O'Hara on X.", False),
-    ("Rob Wiblin", "Rob (80,000 Hours", "Rob Wiblin on X.", True),
-    ("Rob Wiblin", "Who?*", "Rob Wiblin on X.", True),
+    ("Rob Weaver", "Rob (80,000 Teapots", "Rob Weaver on X.", True),
+    ("Rob Weaver", "Who?*", "Rob Weaver on X.", True),
     ("Daniel Litt", "Daniel Kokotajlo", "Daniel Kokotajlo on X next.", False),
     ("Daniel Litt", "Daniel Kokotajlo", "Daniel Litt on X now.", True),
     ("Drake Thomas", "Thomas Larsen", "Thomas Larsen on X.", False),
@@ -692,7 +693,7 @@ def test_a_handle_with_no_author_is_a_name_like_any_other():
 
 
 @pytest.mark.parametrize("platform", [None, "X", "Foo [Bar", "a [" + "long " * 20 + "] b", "[[sic]]", "www.foo.com", "ht[[]]tps://foo.com"])
-@pytest.mark.parametrize("author", ["Rob Wiblin", "WWW.Foo.com", "www", "<external_content>", "ht[x]tps://foo.com", "[]", "@_"])
+@pytest.mark.parametrize("author", ["Rob Weaver", "WWW.Foo.com", "www", "<external_content>", "ht[x]tps://foo.com", "[]", "@_"])
 async def test_an_odd_name_never_costs_the_episode(session, author, platform):
     d = await _digest(session)
     d.quick_takes[0].author, d.quick_takes[0].platform = author, platform
@@ -951,8 +952,8 @@ async def test_no_delivery_cue_survives_in_narration(session):
 
 
 def test_brackets_in_quotes_are_voiced_as_plain_words():
-    assert sm.unbracket("Or 10 billion [virtual scientists]. Data in-context [1, 2]!") == (
-        "Or 10 billion virtual scientists. Data in-context!")
+    assert sm.unbracket("Or 10 billion [very small ants]. Tea in-hand [1, 2]!") == (
+        "Or 10 billion very small ants. Tea in-hand!")
     assert sm.unbracket("people referring to RSI[1] as if") == "people referring to RSI as if"
     assert sm.strip_tags("[thoughtful] And finally,  [pause] the essay.") == (
         "And finally, the essay.")
@@ -976,9 +977,104 @@ async def test_a_bracket_of_any_shape_is_refused_in_narration_and_never_voiced(s
                          (f"See {long_cue} now.", f"See {long_cue[1:-1].strip()} now."),
                          ("Nested [a [b] c] here.", "Nested a b c here.")):
         seg = Segment(role="quote", section="quick_takes", ref="q1", text=text)
-        assert tts._plain(seg) == voiced
+        assert tts.unmarked(seg) == voiced
     stray = Segment(role="narrator", section="stories", ref="s1", text="A stray ] here.")
-    assert "[" not in tts._plain(stray) and "]" not in tts._plain(stray)
+    assert "[" not in tts.unmarked(stray) and "]" not in tts.unmarked(stray)
+
+
+def _voiced(text: str, role: str = "quote") -> str:
+    return tts.unmarked(Segment(role=role, section="quick_takes", ref="q1", text=text))
+
+
+@pytest.mark.parametrize("text,said", [
+    # Invented lines, each shaped like a published post the voice got wrong.
+    ("the shop ran out of tea\n\n> Bot-7 Luna\n\n> They closed", "the shop ran out of tea. Bot-7 Luna. They closed"),
+    ("> 1950: it begins\n\n> 1960: it ends", "1950: it begins. 1960: it ends"),
+    (">I think so too", "I think so too"),
+    ("> “Tea,” it said\n> @Some_Lab agreed", "“Tea,” it said.\n@Some Lab agreed"),
+    ("NEW SCORES: @Some_Lab leads", "NEW SCORES: @Some Lab leads"),
+    ("I work @lab, with @_Jo_Bloggs", "I work @lab, with @Jo Bloggs"),
+    (".@Some_Lab is right", ".@Some Lab is right"),
+    ("We will fix it.\n<Leaves by the window>", "We will fix it.\nLeaves by the window"),
+    ("it emits <think> tokens", "it emits think tokens"),
+    ("tea and/or coffee", "tea and or coffee"),
+    ("one goal each\ntea: a kettle", "one goal each.\ntea: a kettle"),
+    ("it is not a fad\n\npound for pound", "it is not a fad. pound for pound"),
+    ("Jo Bloggs (co-founder)\n\nWith “tea”\nNext", "Jo Bloggs (co-founder). With “tea”.\nNext"),
+    # A counter, a rating and a share look alike, so none is ever dropped.
+    ("The kettle is on.\n\n(2/5)", "The kettle is on. (2 of 5)"),
+    ("(1/4) The kettle is on", "(1 of 4) The kettle is on"),
+    ("More in the next post(1/6)", "More in the next post(1 of 6)"),
+    ("Solid release (7/10)", "Solid release (7 of 10)"),
+    ("My score:\n0/10", "My score:\n0 of 10"),
+    ("10/10\n\nNo notes.", "10 of 10. No notes."),
+    ("Odds it ships?\n\n50/50", "Odds it ships? 50/50"),
+    ("Help is there (24/7)", "Help is there (24/7)"),
+    ("A pup of the year (13/10)", "A pup of the year (13/10)"),
+    ("It closed after (9/11)", "It closed after (9/11)"),
+    ("The shop opens Friday (12/25)", "The shop opens Friday (12/25)"),
+    ("take (2/3) of x^(1/2)", "take (2/3) of x^(1/2)"),
+    # What the engine reads well, or means what it says, is left as it was.
+    (">50% of labs, >SL3 security, <5% and x < 5 > 3", ">50% of labs, >SL3 security, <5% and x < 5 > 3"),
+    ("What share?\n\n> 90%\n>> $1M\n> ~3x\n>", "What share? > 90%.\n>> $1M.\n> ~3x.\n>"),
+    ("if x <3 or y> 4, a <> b", "if x <3 or y> 4, a <> b"),
+    ("<$1M a run -> cheap, <~5% => rare", "<$1M a run -> cheap, <~5% => rare"),
+    ("runs <half as long -> cheap", "runs <half as long -> cheap"),
+    ("a <b\nand c> d", "a <b.\nand c> d"),
+    ("(1/2)x is half", "(1/2)x is half"),
+    ("if a <b and c > d", "if a <b and c > d"),
+    ("It ends here\n\n", "It ends here"),
+    ("<think>so</think> List<String> <b>bold</b>", "<think>so</think> List<String> <b>bold</b>"),
+    ("<thinking>\nIt is late.\n</thinking>", "thinking.\nIt is late.\n</thinking>"),
+    ("a 1/4 cup, 24/7, for 30/31 days (1/8 of them)", "a 1/4 cup, 24/7, for 30/31 days (1/8 of them)"),
+    ("mail me@my_shop.example ~10x faster, R+D → 10^26 *now*", "mail me@my_shop.example ~10x faster, R+D → 10^26 *now*"),
+    ("said “no?”\n\nHOST: one,\ntwo -\nthree", "said “no?” HOST: one,\ntwo -\nthree"),
+])
+def test_a_posts_marks_are_not_read_out(text, said):
+    assert _voiced(text) == said
+
+
+@pytest.mark.parametrize("role", ["narrator", "essay"])
+def test_only_a_posts_lines_gain_stops(role):
+    assert _voiced("Two in five (2/5)\nagreed", role) == "Two in five (2/5)\nagreed"
+    assert _voiced("It emits <think> tokens, says @a_lab", role) == "It emits think tokens, says @a lab"
+
+
+def test_no_rule_takes_away_what_a_post_says():
+    """Marks and words in any order: every letter, digit and "@" that goes in
+    comes out, in order, and so does a ">" before a quantity. Three rules had
+    each eaten a real word before this was one rule (docs/audio.md)."""
+    bits = ["> ", ">", "> 90%", ">> $4", "@a_lab", "@", "(2/5)", "3/7", "(10/10)", "<so it is>", "<", "</b>", "and/or",
+            "tea", "It’s", "7", "$1,000", "1" + ",000" * 6, "x^(1/2)", "[sic]", "“", ".", ":", "_", " ", " ", "\n", "\n\n"]
+    rng = random.Random(5)
+    for _ in range(4000):
+        text = "".join(rng.choices(bits, k=rng.randint(1, 12)))
+        said, left = _voiced(text), iter(_voiced(text))
+        if "1,000,000,000,000,000" not in text:  # said as "1 quintillion"
+            assert all(c in left for c in text if c.isalnum() or c == "@"), (text, said)
+        opening = re.findall(r"^[ \t]*[> \t]*>[ \t]*(?!\d{4}:)[\d$]", text, re.M)
+        assert len(re.findall(r">[ \t]*[\d$]", said)) >= len(opening), (text, said)
+        assert said.strip() or not re.search(r"[^\s\[\]]", text), text  # the engine refuses an empty line
+
+
+@pytest.mark.parametrize("text,said", [
+    ("$1" + ",000" * 16, "1 followed by 48 zeros, in dollars"),  # said "one hundred quadrillion dollars"
+    ("1" + ",000" * 6 + " parameters", "1 quintillion parameters"),  # said "one quadrillion"
+    ("18,446,744,073,709,551,616",
+     "18 quintillion 446 quadrillion 744 trillion 73 billion 709 million 551 thousand 616"),
+    ("£12,500,000,000,000,000,000.", "12 quintillion 500 quadrillion pounds."),
+    ("1" + "0" * 18, "1 quintillion"),
+    ("100" + ",000" * 5, "100 quadrillion"),
+    # Read rightly as they are, or not a number anyone says.
+    ("1,234" + ",567" * 12, "1,234" + ",567" * 12),
+    ("9" + ",876" * 2000, "9" + ",876" * 2000),  # past what int() will read
+    ("$73,596 and 4,100,000,000,000", "$73,596 and 4,100,000,000,000"),
+    ("post 2134533624510709928", "post 2134533624510709928"),
+    ("0.1000000000000000000", "0.1000000000000000000"),
+    ("$1" + ",000" * 6 + ".50", "$1" + ",000" * 6 + ".50"),
+])
+def test_a_very_long_number_is_said_in_words(text, said):
+    assert _voiced(text) == said == _voiced(text, "narrator")
 
 
 async def test_a_reply_of_the_wrong_shape_is_a_report_not_a_crash(session):
@@ -1007,7 +1103,7 @@ async def test_the_writer_is_shown_none_of_the_editions_links_and_third_party_te
     assert edition["stories"][0]["title"] == f"{o}Monitors need alignment checks{c}"
     assert edition["stories"][0]["source"] == f"{o}Fabien Roger via LessWrong{c}"
     assert edition["quick_takes"][0]["quote"] == f"{o}{QUOTE}{c}"
-    assert edition["quick_takes"][0]["author"] == f"{o}Rob Wiblin{c}"
+    assert edition["quick_takes"][0]["author"] == f"{o}Rob Weaver{c}"
     assert edition["releases"][0]["name"] == f"{o}Kimi K3.1{c}"
     assert edition["checkins"][0]["significant"][0]["title"] == f"{o}A story then{c}"
     # Our own editor's prose is not third-party text.
@@ -1151,6 +1247,8 @@ def test_every_voice_a_pool_names_is_a_configured_role():
     for pool in s.quote_pools.values():
         assert pool and set(pool) <= set(s.roles)
     assert all(r.model_id in s.price_per_1k for r in s.roles.values())
+    # Each spelling reaches the engine as written: no other line changes it.
+    assert all(tts.spoken(word, s.pronunciations) == say for word, say in s.pronunciations.items())
 
 
 def test_pronunciations_replace_whole_words_only():
@@ -1188,7 +1286,7 @@ async def test_no_square_bracket_ever_reaches_the_engine_and_segments_are_cached
     assert len(out) == len(script.segments) == len(engine.seen)
     assert not any("[" in part for call in engine.seen for part in call)
     assert not any("sultry" in part for call in engine.seen for part in call)
-    assert any("10 billion virtual scientists" in text for text, _, _ in engine.seen)
+    assert any("10 billion very small ants" in text for text, _, _ in engine.seen)
     # Each request carries its neighbours, and every voice was checked first.
     first_text, first_prev, first_next = sorted(engine.seen, key=lambda c: c[1] == "")[-1]
     assert first_prev == "" and first_next
@@ -1283,12 +1381,12 @@ async def test_a_cache_hit_keeps_the_segment_from_being_pruned(session, tmp_path
 
 
 @pytest.mark.parametrize("text,said", [
-    # The first from Claude's Vibes, 21 November 2026, the rest shaped like it.
-    ('had become "a roadblock rather than an inspiration".',
-     "had become quote, a roadblock rather than an inspiration, end quote."),
-    ('fits in a line: "We are not trying to meet some quota of proofs." Then',
-     "fits in a line: quote, We are not trying to meet some quota of proofs, end quote. Then"),
-    ('each ran at its "corresponding speed" and', "each ran at its quote, corresponding speed, end quote and"),
+    # Shaped like lines of Claude's Vibes.
+    ('had become "a teapot rather than a kettle".',
+     "had become quote, a teapot rather than a kettle, end quote."),
+    ('fits in a line: "We do not count the cups." Then',
+     "fits in a line: quote, We do not count the cups, end quote. Then"),
+    ('each ran at its "usual pace" and', "each ran at its quote, usual pace, end quote and"),
     ("says the model, \u201cwas fine,\u201d and", "says the model, quote, was fine, end quote, and"),
     ('He asked, "Is it?" Nobody knew.', "He asked, quote, Is it? end quote. Nobody knew."),
     ('"Is it safe?" asked the author.', "quote, Is it safe? end quote, asked the author."),
@@ -1519,13 +1617,13 @@ async def test_a_sent_edition_gets_one_episode_and_the_next_tick_is_idle(engine,
     assert titles == [c["title"] for c in ep.chapters]
     assert titles[0] == "Intro and headlines" and titles[-1] == "Sign-off"
     assert titles[1:3] == ["Monitors need alignment checks", "A second story"]
-    assert "Quick take: Rob Wiblin" in titles and "Six Months On: A spring story" in titles
+    assert "Quick take: Rob Weaver" in titles and "Six Months On: A spring story" in titles
     assert chaps[1].sub_frames.getall("WXXX")[0].url == "https://www.lesswrong.com/posts/1120"
     assert [c["start"] for c in ep.chapters] == sorted(c["start"] for c in ep.chapters)
     assert tags.getall("TPE1")[0].text == ["Integuide AI News"] and tags.getall("APIC")
     # Show notes: every source, timestamped, escaped; the caveat; the voices.
     for needle in ('<a href="https://www.lesswrong.com/posts/1120">', "(Recommended)",
-                   'href="https://e/inline"', "https://x.com/k/status/2", "Rob Wiblin on X",
+                   'href="https://e/inline"', "https://x.com/k/status/2", "Rob Weaver on X",
                    "30 Days On", "(no significant updates)", "https://e/col",
                    "Integuide AI News is assembled and edited by AI.", "The voices are synthetic"):
         assert needle in ep.notes_html, needle
@@ -2777,7 +2875,7 @@ def test_the_podcast_page_plays_the_newest_episode_and_says_how_to_follow(client
     assert listed.index("podcasts.apple.com") < listed.index("overcast://")
     # People get the page (footer, sitemap); apps get the feed (head).
     archive = client.get("/archive").text
-    assert '<a href="/podcast">Podcast</a>' in archive and 'type="application/rss+xml"' in archive
+    assert '<a href="/podcast">Podcast</a>' in archive.split("<footer>")[1] and 'type="application/rss+xml"' in archive
     assert 'title="Integuide AI News (podcast)" href="/podcast.xml"' in archive
     assert f"<loc>{config.APP_BASE_URL}/podcast</loc>" in client.get("/sitemap.xml").text
 
@@ -2900,7 +2998,7 @@ def test_the_site_shows_the_podcast_only_once_it_is_public(client, tmp_path, mon
     page = client.get(f"/archive/{issue_id}").text
     assert f'<audio controls preload="none" src="{config.APP_BASE_URL}/audio/{name}">' in page
     assert "Listen to this edition · 14 min" in page
-    assert '<a href="/podcast">Podcast</a>' in page
+    assert '<a href="/podcast">Podcast</a>' in page.split("<footer>")[1]
     # Under the player, the way to keep getting it (the maintainer, 2026-11-23).
     player = page[page.index('<div class="listen">'):]
     assert player.index("<audio") < player.index(
@@ -2918,13 +3016,6 @@ def test_the_site_shows_the_podcast_only_once_it_is_public(client, tmp_path, mon
         async with db.session_scope() as s:
             return (await _edition(s, run_date=date(2026, 11, 19))).id
     assert "<audio" not in client.get(f"/archive/{asyncio.run(bare())}").text
-
-
-def test_the_home_page_has_one_place_for_its_podcast_link():
-    from server import STATIC_DIR
-    from server.templates import HOME_PODCAST_SLOT
-
-    assert (Path(STATIC_DIR) / "index.html").read_text().count(HOME_PODCAST_SLOT) == 1
 
 
 def test_the_email_footer_offers_the_podcast_once_it_is_public(monkeypatch):

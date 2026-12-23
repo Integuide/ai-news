@@ -1808,6 +1808,13 @@ AUDIO_PUBLIC = _env_bool("AINEWS_AUDIO_PUBLIC", False)
 AUDIO_SCRIPT_MODEL = os.getenv(
     "AI_AUDIO_SCRIPT_MODEL", DEFAULT_MODEL_OVERRIDE or MODEL_OPUS_5_6)
 AUDIO_SCRIPT_EFFORT = _effort_env("AI_AUDIO_SCRIPT_EFFORT")
+# The listening check: the model that hears each published episode against its
+# script, through OpenRouter (audio/listen.py). Chosen by a trial on 2026-12-23
+# (docs/audio.md, "The listening check"): about $0.08 an episode, $2.50 a month.
+# Empty, or no OPENROUTER_API_KEY, is no check. The privacy page names OpenRouter
+# and Google as who hears the episode: a model from anyone else changes that page.
+AUDIO_LISTEN_MODEL = os.getenv("AI_AUDIO_LISTEN_MODEL", "google/gemini-helium").strip()
+AUDIO_LISTEN_EFFORT = os.getenv("AI_AUDIO_LISTEN_EFFORT", "medium").strip()
 # The cost guard against a runaway script: one with more than this outside the
 # quick takes' quotes is a failed build, never a render. The quotes are read
 # word for word and can't be shortened, so they ride on top (each card once):

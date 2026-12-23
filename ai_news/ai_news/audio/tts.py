@@ -11,7 +11,8 @@ one without listening to the result; docs/audio.md, "Lessons"):
 - **No square bracket ever reaches the engine.** ``eleven_v4`` performs
   bracketed text as a stage direction ("[wry]" once came out as a whisper).
   Narration loses bracketed text; a quote drops footnote markers and keeps an
-  editorial insertion's words (``_plain``).
+  editorial insertion's words (``unmarked``, which also drops or spells out the
+  other marks the engine is known to say wrongly).
 - **Each request carries its neighbours** (``previous_text`` / ``next_text``,
   300 chars each way), so intonation flows across the cuts.
 - **Never more requests at once than the plan allows** (``concurrency`` in
@@ -174,7 +175,7 @@ def engine_text(seg: Segment, settings: Settings) -> str:
     """What the voice engine is sent for a segment. A quote card is already
     another voice, so only the narrator and the essay have words of someone
     else's to mark."""
-    text = _plain(seg)
+    text = unmarked(seg)
     return spoken(text if seg.role == "quote" else quoted_aloud(text), settings.pronunciations)
 
 
@@ -198,12 +199,85 @@ def quoted_aloud(text: str) -> str:
     return _QUOTED.sub(say, text)
 
 
-def _plain(seg) -> str:
-    """No square brackets ever reach the engine: narration loses them; quotes
+def unmarked(seg: Segment) -> str:
+    """The segment's words as they are to be said, before any respelling.
+
+    No square brackets ever reach the engine: narration loses them; quotes
     and the essay keep an editorial insertion's words. ``no_brackets`` then
     takes out whatever bracket character is left (a nested or unbalanced
     one), so the rule holds for any text, not only the shapes we expected."""
-    return no_brackets(strip_tags(seg.text) if seg.role == "narrator" else unbracket(seg.text))
+    text = strip_tags(seg.text) if seg.role == "narrator" else unbracket(seg.text)
+    return no_brackets(_without_marks(_without_post_marks(text) if seg.role == "quote" else text))
+
+
+# What a page shows and the engine says wrongly. Each was heard in a published
+# episode or in a test of the engine (docs/audio.md, "Marks a voice misreads",
+# which also lists the marks it reads well: those are left alone on purpose).
+# One rule over them all: they reword a mark or add to it, and never take away
+# something the voice would say, since that changes what a person said and the
+# listening check, given the same words, can't notice. The one mark dropped is:
+#
+# "> A line", said "greater than a line". Only before a word or a year's label
+# ("> 1977: ..."): before a quantity ("> 90%") it means what it says. (So does
+# ">half of them", which this can't tell from a quoted line.)
+_QUOTE_MARKER = re.compile(r"""^[ \t]*(?:>[ \t]*)+(?=["“‘'(*]*[^\W\d_]|@\w|\d{4}:)""", re.M)
+# "(2/5)" at a post's start or end, or "2/5" alone on a line, is said "two
+# fifths". It numbers a thread's posts, or is a rating or a share, and "2 of 5"
+# suits all three. Past 12 it is more likely a date, so it is left alone.
+_N_OF_M = r"(\d{1,2})/(\d{1,2})"
+_COUNTER = re.compile(rf"\A\s*\({_N_OF_M}\)(?=\s)|(?<!\^)\({_N_OF_M}\)(?=\s*\Z)|^[ \t]*{_N_OF_M}[ \t]*$", re.M)
+# A line that ends on a word: the break is the only stop there, and the engine
+# sometimes reads straight through it. Marks that close (quotes, brackets,
+# emphasis) may follow the word. A line wrapped mid-sentence would gain a stop
+# too; none of the 359 quotes to 2026-12-23 had one.
+_BARE_BREAK = re.compile(r"""([^\s.,;:!?…–—"”’')*_-]["”’')*_]*)[ \t]*(?=\n\s*\S)""")
+# "@Kimi_Moonshot" is said "at Kimi underscore Moonshot". The "at" is kept: it
+# can be the sentence's own word ("I work @SomeLab"). Not an address.
+_HANDLE = re.compile(r"(?<![\w@/])@(\w*[^\W_]\w*)")
+# "<think>" is taken for markup and never said, words and all. Not "x < 5" or
+# "<$1M", and not a closing tag or one that touches a word ("<b>bold</b>"),
+# which are markup.
+_ANGLED = re.compile(r"(?<![\w>])<(?=[^\W\d_])([^<>\n]*[^\s<>=-])>(?![\w<])")
+# 16 digits or more, in threes or as one round number: from 19 the engine
+# says another number.
+_LONG_NUMBER = re.compile(r"(?<![\w.,])([$€£]?)([1-9]\d{0,2}(?:(?:,\d{3}){5,}|0{15,}))(?!\w|[.,]\d)")
+_SCALE = ("", " thousand", " million", " billion", " trillion", " quadrillion", " quintillion", " sextillion",
+          " septillion", " octillion", " nonillion", " decillion")
+_CURRENCY = {"$": "dollars", "€": "euros", "£": "pounds"}
+
+
+def _without_post_marks(text: str) -> str:
+    """A quoted post without the marks of the page it was written on."""
+    return _BARE_BREAK.sub(r"\1.", _COUNTER.sub(_n_of_m, _QUOTE_MARKER.sub("", text)))
+
+
+def _n_of_m(m: re.Match) -> str:
+    """"(2 of 5)" for "(2/5)". "24/7", "13/10", "9/11", "50/50" and "12/25" stay."""
+    a, b = (int(g) for g in m.groups() if g)
+    return m[0] if a > b or b > 12 or (a, b) == (9, 11) else m[0].replace("/", " of ")
+
+
+def _without_marks(text: str) -> str:
+    """Any segment's text without the marks the engine says wrongly."""
+    text = _HANDLE.sub(lambda m: "@" + m[1].strip("_").replace("_", " "), text)
+    text = re.sub(r"\band/or\b", "and or", _ANGLED.sub(r"\1", text))
+    return _LONG_NUMBER.sub(_long_number, text)
+
+
+def _long_number(m: re.Match) -> str:
+    """"$1,000,000,000,000,000,000" is "1 quintillion dollars". Past the names
+    people know, a round number is said by its zeros, and any other is left as it is."""
+    money, digits = _CURRENCY.get(m[1]), m[2].replace(",", "")
+    head = len(digits) % 3 or 3
+    groups = [digits[:head], *(digits[i:i + 3] for i in range(head, len(digits), 3))]
+    if len(groups) <= len(_SCALE):
+        words = " ".join(f"{int(g)}{_SCALE[len(groups) - 1 - i]}" for i, g in enumerate(groups) if int(g))
+        return f"{words} {money}" if money else words
+    lead = digits.rstrip("0")
+    if len(lead) > 3:
+        return m[0]
+    words = f"{lead} followed by {len(digits) - len(lead)} zeros"
+    return f"{words}, in {money}" if money else words
 
 
 def _key(*parts: object) -> str:
@@ -432,8 +506,8 @@ def render(script: Script, settings: Settings, out_dir: Path, engine,
         seg, vr = segs[i], voices[i]
         role = settings.roles[vr]
         text = engine_text(seg, settings)
-        prev = _plain(segs[i - 1])[-CONTEXT_CHARS:] if i > 0 else ""
-        nxt = _plain(segs[i + 1])[:CONTEXT_CHARS] if i + 1 < len(segs) else ""
+        prev = unmarked(segs[i - 1])[-CONTEXT_CHARS:] if i > 0 else ""
+        nxt = unmarked(segs[i + 1])[:CONTEXT_CHARS] if i + 1 < len(segs) else ""
         key = _key(engine.name, engine.cache_params(vr, role), text, prev, nxt)
         cached_file = cache_dir / f"{key}.{engine.ext}"
         hit = cached_file.exists()

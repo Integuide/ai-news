@@ -60,7 +60,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from ai_news import config
-from ai_news.audio import alerts, assemble, tts
+from ai_news.audio import alerts, assemble, listen, tts
 from ai_news.audio import hold as send_hold
 from ai_news.audio.edition import spoken_edition
 from ai_news.db import session_scope
@@ -787,11 +787,14 @@ async def run_tick(*, run_date: date | None = None, force: bool = False) -> Tick
                 await _best_effort("corrections", alerts.corrections_not_read)
         finally:
             await alerts.send_pending()
+    if run_date is None:
+        # Last, and outside the lock: a by-hand build never waits on it.
+        await _best_effort("listening", listen.check_newest)
     return result
 
 
 async def _best_effort(what: str, check) -> None:
-    """An alert's check is never an episode's problem."""
+    """A check is never an episode's problem."""
     try:
         await check()
     except Exception:

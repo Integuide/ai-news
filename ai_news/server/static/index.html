@@ -71,11 +71,6 @@
   .nameplate{font-family:var(--serif-d); font-weight:600; font-size:clamp(24px,5.4vw,32px); letter-spacing:.02em;
     color:var(--ink); margin:0; padding:11px 0 12px; line-height:1}
   .nameplate .amp{color:var(--accent); font-style:italic; font-weight:500}
-  .dateline{display:flex; align-items:center; justify-content:center; gap:12px; flex-wrap:wrap;
-    font-family:var(--mono); font-size:10.5px; letter-spacing:.16em; text-transform:uppercase; color:var(--muted);
-    padding:8px 0}
-  .dateline a{color:var(--muted)} .dateline a:hover{color:var(--accent)}
-  .dateline .dot{color:var(--accent)}
 
   /* ---- Ornamental divider ------------------------------------------------ */
   .orn{display:flex; align-items:center; justify-content:center; gap:13px; margin:24px 0}
@@ -142,7 +137,6 @@
      .card surface comes from issue.css too. */
   .today[hidden]{display:none}
   .today .overline{margin-bottom:10px; text-align:center}
-  .today-sub{font-size:15px; color:var(--muted); margin:0 auto; max-width:48ch; text-align:center}
   .today-card{margin:18px 0 0}
   .today-card .meta{font-family:var(--mono); color:var(--muted); font-size:12px;
     letter-spacing:.08em; text-transform:uppercase; margin:0}
@@ -189,13 +183,9 @@
     <hr class="rule hair">
     <div class="nameplate">Integuide <span class="amp">AI</span> News</div>
     <hr class="rule thick">
-    <div class="dateline">
-      <span id="dateline">Daily Edition</span>
-      <span class="dot">◆</span>
-      <a href="/sources">Sources</a>
-      <span class="dot">◆</span>
-      <a href="/archive">Archive</a>
-    </div>
+    <nav class="dateline">
+      <!-- top nav -->
+    </nav>
     <hr class="rule hair">
   </header>
 
@@ -211,7 +201,6 @@
   <section id="today" class="today reveal" style="--i:2" hidden>
     <div class="orn"><i></i><i class="mid"></i><i></i></div>
     <p class="overline">Latest issue</p>
-    <p class="today-sub">The full edition, as it went out by email.</p>
     <div class="card today-card">
       <p class="meta" id="today-date"></p>
       <h2 class="today-head" id="today-subject">Latest edition</h2>
@@ -293,13 +282,6 @@
 </main>
 
 <script>
-// Dateline shows the reader's current date (ambient "today") — not the issue's
-// publication date, which would need to be server-rendered.
-try{
-  document.getElementById("dateline").textContent =
-    new Date().toLocaleDateString("en-GB", {weekday:"long", day:"numeric", month:"long", year:"numeric"});
-}catch(e){}
-
 async function postJSON(url, data){
   const res = await fetch(url, {
     method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)

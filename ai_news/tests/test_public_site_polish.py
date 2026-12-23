@@ -259,6 +259,39 @@ def test_the_home_signup_block_is_the_subscribe_anchor():
     assert 'id="subscribe-form"' in block
 
 
+def test_every_page_has_the_same_top_bar(monkeypatch):
+    """The maintainer's list (2026-12-23): no date, and the podcast, the code,
+    the releases and the funding page linked. The home page's Subscribe goes to
+    its own box, about 19 screens down on a phone."""
+    import re
+
+    def bar(page):
+        return page.split('<nav class="dateline">')[1].split("</nav>")[0]
+
+    monkeypatch.setattr(templates.config, "AUDIO_PUBLIC", True)
+    home = bar(templates.fill_home_links(_index_html()))
+    shell = bar(templates.page_shell("T", "x", active="releases"))
+    links = [("/sources", "Sources"), ("/archive", "Archive"), ("/podcast", "Podcast"),
+             ("https://github.com/Integuide/ai-news", "Code"), ("/releases", "AI Releases"),
+             ("/grants", "Funding &amp; Fellowships")]
+    found = r'<a href="([^"]*)"[^>]*>([^<]*)</a>'
+    assert re.findall(found, home) == [*links, ("#subscribe", "Subscribe")]
+    assert re.findall(found, shell) == [("/", "Home"), *links, ("/#subscribe", "Subscribe")]
+    assert '<a href="/releases" class="active">AI Releases</a>' in shell and shell.count("active") == 1
+    # Only the link that leaves the site opens a new tab.
+    assert [b.count('target="_blank"') for b in (home, shell)] == [1, 1]
+    assert 'ai-news" target="_blank" rel="noopener noreferrer">Code</a>' in home
+    # No podcast page to send anyone to until the podcast is public.
+    monkeypatch.setattr(templates.config, "AUDIO_PUBLIC", False)
+    assert "Podcast" not in templates.top_nav() and "◆</span>\n      <span" not in templates.top_nav()
+
+
+def test_the_home_page_has_one_place_for_each_link_filled_in():
+    for slot in (templates.HOME_NAV_SLOT, templates.HOME_PODCAST_SLOT):
+        assert _index_html().count(slot) == 1
+        assert slot not in templates.fill_home_links(_index_html())
+
+
 def test_the_home_page_shows_the_edition_before_the_forms():
     """The maintainer's order (2026-12-22): the intro, today's edition, then
     the subscribe box and the feedback box. With no edition yet, the section

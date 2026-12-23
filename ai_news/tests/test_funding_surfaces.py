@@ -176,7 +176,7 @@ async def test_grants_hides_rows_whose_edition_is_under_the_archive_floor(sessio
     assert "Early Grant" not in await _grants(session)
 
 
-async def test_grants_is_an_indexable_shell_page_under_archive(session, monkeypatch):
+async def test_grants_is_an_indexable_shell_page_with_its_own_link_in_the_bar(session, monkeypatch):
     monkeypatch.setattr(config, "APP_BASE_URL", "https://news.example", raising=False)
     await _announced(session)
     html = await _grants(session)
@@ -186,7 +186,7 @@ async def test_grants_is_an_indexable_shell_page_under_archive(session, monkeypa
                    "fields, listed by closing date.")
     assert f'<meta name="description" content="{description}">' in html
     nav = html[html.index('<nav class="dateline">'):html.index("</nav>")]
-    assert '<a href="/archive" class="active">Archive</a>' in nav and "/grants" not in nav
+    assert '<a href="/grants" class="active">Funding &amp; Fellowships</a>' in nav
 
 
 async def test_grants_escapes_every_third_party_string_and_gates_its_hrefs(session):

@@ -691,3 +691,11 @@ async def test_run_daily_resets_the_providers_run_state(session, monkeypatch):
     monkeypatch.setattr(run_mod, "_run_stages", stages)
     assert await run_mod.run_daily(session, provider=_Spy(), dry_run=True) == "summary"
     assert order == ["reset", "stages"]
+
+
+async def test_a_caller_can_ask_for_one_attempt_only(key):
+    transport, seen = _transport((500, {"error": {"message": "down"}}), (200, _ok("late")))
+    with pytest.raises(openrouter.OpenRouterError, match="after 1 attempts"):
+        await openrouter.chat(model=LUNA, system="s", messages=[], effort="low", max_tokens=9, timeout=5,
+                              retries=0, transport=transport)
+    assert len(seen) == 1

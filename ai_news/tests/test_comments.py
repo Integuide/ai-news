@@ -242,9 +242,9 @@ def test_a_crafted_name_is_checked_fast():
 
     sub = Subscriber(email="x@example.org", email_normalized="x@example.org")
     for name in ["iII" * 13 + "x", ("lIIl" * 10)[:39] + "x", "I." * 19 + "x"]:
-        t = time.perf_counter()
+        t = time.process_time()
         comments._reserved(name, sub)
-        assert time.perf_counter() - t < 0.05
+        assert time.process_time() - t < 0.05
 
 
 def test_one_case_blind_fold_for_uniqueness():
@@ -333,9 +333,9 @@ def test_a_long_run_of_joiners_is_cleaned_in_linear_time():
     import time
 
     for body in ["^" * 1000 + "‍" * 999, "\U0001f600‍" * 999]:
-        t = time.perf_counter()
+        t = time.process_time()
         comments.clean_body(body)
-        assert time.perf_counter() - t < 0.5
+        assert time.process_time() - t < 0.5
 
 
 def test_an_empty_or_long_body_is_refused(monkeypatch):
@@ -1066,9 +1066,9 @@ async def test_a_megabyte_post_is_refused_before_it_is_read(engine, session):
     sub = await _reader(session)
     await session.commit()
     big = "^" * 500_000 + "\u200d" * 500_000
-    t = time.perf_counter()
+    t = time.process_time()
     r = await _post(issue, {"k": _tok(sub, issue), "name": "Sam", "body": big})
-    assert time.perf_counter() - t < 2
+    assert time.process_time() - t < 2
     assert r.status_code == 413 and "too long to post" in r.text
     assert await _count(session, Comment) == 0
     async with _client() as c:

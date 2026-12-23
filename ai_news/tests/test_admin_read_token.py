@@ -486,6 +486,6 @@ def test_the_forward_cut_reads_a_long_dash_line_in_linear_time():
     import time
 
     for body in ("-" * 20_000, "note\n" + "-" * 19_990 + "x", "- " * 10_000):
-        start = time.perf_counter()
+        start = time.process_time()
         admin._tip_own_note(TipSubmission(subject="x", body=body))
-        assert time.perf_counter() - start < 0.5, body[:20]
+        assert time.process_time() - start < 0.5, body[:20]

@@ -1,12 +1,17 @@
 """Tests for the DB layer — engine init, schema translate, create_all guardrail."""
 
+import asyncio
+import sqlite3
+from contextlib import closing
+
 import pytest
 
 from ai_news import config, db
+from ai_news.sources.seed import SEED_SOURCES
 
 
-async def test_init_and_create_all_sqlite(engine):
-    # engine fixture already inited + created tables; verify they exist.
+async def test_the_engine_fixture_has_every_table(engine):
+    # Copied in from the database create_all made for the run (made_dbs).
     from sqlalchemy import text
 
     async with engine.connect() as conn:
@@ -117,3 +122,29 @@ def test_every_route_commits_its_session_before_responding():
     assert len(found) >= 20, found  # the scan really reached the routes
     wrong = [where for where, scope in found if scope != "function"]
     assert wrong == [], wrong
+
+
+def test_the_app_fills_an_empty_database_with_what_the_tests_copy(tmp_path, monkeypatch, made_dbs):
+    """The ``client`` fixture hands the app a database that has its tables and
+    seed sources already, so this is the one test of a first start; it also
+    holds the copy to what the app itself makes."""
+    from fastapi.testclient import TestClient
+
+    from server.main import app
+
+    fresh = tmp_path / "fresh.db"
+    monkeypatch.setattr(config, "DATABASE_URL", f"sqlite+aiosqlite:///{fresh}")
+    asyncio.run(db.dispose_db())
+    with TestClient(app) as c:
+        assert c.get("/health").json()["checks"]["database"] == "ok"
+
+    def contents(path):
+        with closing(sqlite3.connect(path)) as conn:
+            tables = conn.execute("SELECT name, sql FROM sqlite_master ORDER BY name").fetchall()
+            rows = conn.execute("SELECT key, name, type, url, enabled, config FROM sources ORDER BY key").fetchall()
+            cursors = conn.execute("SELECT count(*) FROM source_cursors").fetchone()
+            return tables, rows, cursors
+
+    made = contents(fresh)
+    assert len(made[1]) == len(SEED_SOURCES) == made[2][0] > 100
+    assert made == contents(made_dbs.seeded)

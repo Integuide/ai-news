@@ -8,7 +8,11 @@ disposed between tests so each starts clean.
 from __future__ import annotations
 
 import asyncio
+import shutil
+import sys as _sys
+from types import SimpleNamespace
 
+import aiosqlite
 import pytest
 import pytest_asyncio
 
@@ -103,35 +107,62 @@ def _hermetic_signup_risk():
 
 
 @pytest.fixture(autouse=True)
-def _reset_rate_limiters():
-    """The route rate limiters are process-global; clear them between tests so
-    cumulative hits don't leak across the suite."""
-    try:
-        from server.routes import _contact_limiter, _subscribe_limiter
-
-        _subscribe_limiter._hits.clear()
-        _contact_limiter._hits.clear()
-    except Exception:
-        pass
+def _reset_process_state():
+    """What the server keeps for the life of its process starts empty in every
+    test: each route's rate limiter, found by type so that a new one is cleared
+    too, and the search index, whose key (count and dates of the editions) two
+    tests' databases can share."""
     from ai_news import mcp_events, webhooks
-    from server import mcp_routes, review_routes
+    from server import archive_routes
+    from server.routes import _RateLimiter
 
-    review_routes._refusal_notice_limiter._hits.clear()
-    mcp_routes._limiter._hits.clear()
-    mcp_routes._search_limiter._hits.clear()
+    for name, module in list(_sys.modules.items()):
+        if name.startswith("server."):
+            for value in list(vars(module).values()):
+                if isinstance(value, _RateLimiter):
+                    value._hits.clear()
+    archive_routes.reset_search_cache()
     mcp_events.reset_state()
     webhooks.set_transport_factory(None)
     yield
     webhooks.set_transport_factory(None)
 
 
+@pytest.fixture(scope="session")
+def made_dbs(tmp_path_factory):
+    """Two databases made once a run, by the code the app runs when it starts on
+    SQLite, for each test to have its own copy of: ``empty`` has the tables,
+    ``seeded`` the seed sources too, as the app leaves it after its first start.
+    Making them afresh for every test was nearly half the suite's time
+    (2026-12-23)."""
+    folder = tmp_path_factory.mktemp("made-dbs")
+    made = SimpleNamespace(empty=folder / "empty.db", seeded=folder / "seeded.db")
+
+    async def make():
+        from ai_news.sources.seed import ensure_sources_seeded
+
+        await db.dispose_db()
+        db.init_db(f"sqlite+aiosqlite:///{made.empty}")
+        await db.create_all()
+        await db.dispose_db()
+        shutil.copyfile(made.empty, made.seeded)
+        db.init_db(f"sqlite+aiosqlite:///{made.seeded}")
+        async with db.session_scope() as s:
+            await ensure_sources_seeded(s)
+        await db.dispose_db()
+
+    asyncio.run(make())
+    return made
+
+
 @pytest_asyncio.fixture
-async def engine():
+async def engine(made_dbs):
     """Fresh in-memory SQLite engine + schema per test."""
     await db.dispose_db()
     reset_provider()
     db.init_db("sqlite+aiosqlite:///:memory:")
-    await db.create_all()
+    async with aiosqlite.connect(made_dbs.empty) as made, db.get_engine().connect() as conn:
+        await made.backup((await conn.get_raw_connection()).driver_connection)
     try:
         yield db.get_engine()
     finally:
@@ -147,25 +178,17 @@ async def session(engine):
         yield s
 
 
-@pytest_asyncio.fixture
-async def seeded_session(session):
-    """A session with the seed sources inserted."""
-    from ai_news.sources.seed import ensure_sources_seeded
-
-    await ensure_sources_seeded(session)
-    await session.commit()
-    return session
-
-
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def client(tmp_path, monkeypatch, made_dbs):
     """Sync TestClient over the real app, backed by a temp-file SQLite db.
 
-    The app's lifespan initialises the engine + schema; we just point
-    DATABASE_URL at a throwaway file and ensure no stale engine leaks in.
+    The app's lifespan initialises the engine, and finds the tables and seed
+    sources there already; we just point DATABASE_URL at a throwaway copy and
+    ensure no stale engine leaks in.
     """
     from fastapi.testclient import TestClient
 
+    shutil.copyfile(made_dbs.seeded, tmp_path / "test.db")
     url = f"sqlite+aiosqlite:///{tmp_path / 'test.db'}"
     monkeypatch.setattr(config, "DATABASE_URL", url)
     reset_provider()
@@ -249,7 +272,6 @@ def webhook_capture(public_dns):
 # a writer that uses a Core UPDATE isn't seen.
 
 import os as _os
-import sys as _sys
 import weakref as _weakref
 
 _product_placed: "_weakref.WeakSet" = _weakref.WeakSet()

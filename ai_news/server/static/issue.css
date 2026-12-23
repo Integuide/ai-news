@@ -7,14 +7,36 @@
  *     which injects the same markup from GET /api/latest.
  *
  * It styles only the markup `render_issue_body` emits (plus the `.card` surface
- * both pages wrap it in) — page chrome (masthead, pager, caveat, footer) stays
- * with each page's own stylesheet. Tokens (--ink, --accent, …) come from the
+ * both pages wrap it in) and the bar of links at the top of every page — the
+ * rest of the page chrome (nameplate, pager, caveat, footer) stays with each
+ * page's own stylesheet. Tokens (--ink, --accent, …) come from the
  * host page: app.css and index.html define the same set.
  *
  * These rules were carved out of app.css, keeping their relative order, so the
  * page shell links this file BEFORE app.css — that reproduces the cascade they
  * had when they lived there (`.src-add h2` still beats `.card h2` on a tie).
  * Keep that link order if you add a rule here that app.css also targets. */
+
+/* --- The top bar (server/templates.top_nav) -------------------------------- */
+
+/* Eight links fit one row of the 780px column, with room for a diamond a full
+   em wide (each system draws its own). Narrower, the diamonds go: once the
+   links wrap, one would be left hanging at the end of a row. On a phone they
+   take two rows from 375px, with Subscribe closing the second, and three on a
+   narrower one. */
+.dateline {
+  display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap;
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase;
+  color: var(--muted); padding: 8px 0;
+}
+.dateline a { color: var(--muted); text-decoration: none; white-space: nowrap; }
+.dateline a:hover, .dateline a.active { color: var(--accent); }
+.dateline .dot { color: var(--accent); }
+@media (max-width: 779px) {
+  .dateline { gap: 0 12px; padding: 5px 0; letter-spacing: .04em; }
+  .dateline a { padding: 4px 0; }
+  .dateline .dot { display: none; }
+}
 
 /* --- Card surface (the paper an edition sits on) -------------------------- */
 

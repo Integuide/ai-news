@@ -329,14 +329,14 @@ async def releases(session: AsyncSession = Depends(get_session, scope="function"
 
     The register is the one trend dataset an edition stores already structured
     and maintainer-reviewed; until 2026-11-11 a reader could only meet it one
-    day at a time. Part of the archive (its nav item is Archive)."""
+    day at a time."""
     editions = await _release_editions(session)
     return HTMLResponse(
         templates.page_shell(
             "AI Releases, Day by Day · Integuide AI News",
             templates.render_releases_page(editions),
             description=_releases_description(editions),
-            active="archive",
+            active="releases",
             canonical=f"{config.APP_BASE_URL}{templates.RELEASES_PATH}",
         )
     )
@@ -361,8 +361,7 @@ async def grants(
     never returns a dismissed row; ``templates.render_grants_page``), or those
     that answer a search and a type, in the order asked for (``funding_filter``;
     an unknown value is the default, never a 422). Unlike an edition, this reads the table, so a
-    date a later read moved shows its new value here (docs/funding.md). Part
-    of the archive (its nav item is Archive)."""
+    date a later read moved shows its new value here (docs/funding.md)."""
     filters = funding_filter.parse(q, kind, sort)
     open_rows, closed_rows = await funding.public_rows(session)
     return HTMLResponse(
@@ -370,7 +369,7 @@ async def grants(
             "Funding and Fellowships · Integuide AI News",
             templates.render_grants_page(open_rows, closed_rows, filters),
             description=_GRANTS_DESCRIPTION,
-            active="archive",
+            active="funding",
             canonical=f"{config.APP_BASE_URL}{templates.FUNDING_PATH}",
         ),
         # The whole list in its own order is the page to index, not each view of it.
@@ -1126,7 +1125,7 @@ def render_home(page: str, issue: Issue, items: list[Item]) -> str:
 async def index(request: Request, session: AsyncSession = Depends(get_session, scope="function")):
     if request.method == "HEAD":
         return HTMLResponse("")
-    page = templates.fill_home_podcast_link(Path(STATIC_DIR, "index.html").read_text(encoding="utf-8"))
+    page = templates.fill_home_links(Path(STATIC_DIR, "index.html").read_text(encoding="utf-8"))
     cache = _PUBLIC_CACHE
     try:
         latest = await _latest_edition(session)

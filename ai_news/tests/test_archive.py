@@ -1048,7 +1048,7 @@ def test_moved_selectors_stay_out_of_app_css():
     # Comments only — app.css keeps pointer notes naming the selectors that moved.
     app_css = re.sub(r"/\*.*?\*/", "", Path(STATIC_DIR, "app.css").read_text(), flags=re.S)
     for selector in (".card {", ".card h2", ".empty {", ".caveat {", "ol.items",
-                     ".section-h", ".checkin ", ".vibes ", ".lighter ", ".qtakes "):
+                     ".section-h", ".checkin ", ".vibes ", ".lighter ", ".qtakes ", ".dateline "):
         assert selector not in app_css, (
             f"{selector!r} belongs to issue.css — app.css loads after it, so a "
             "copy here would override the shared rule"
@@ -1058,7 +1058,7 @@ def test_moved_selectors_stay_out_of_app_css():
     index_html = pathlib.Path(STATIC_DIR, "index.html").read_text()
     inline = re.sub(r"/\*.*?\*/", "", index_html.split("<style>", 1)[1].split("</style>", 1)[0], flags=re.S)
     for selector in (".card {", ".card h2", ".empty {", ".caveat {", "ol.items",
-                     ".section-h", ".checkin ", ".vibes ", ".lighter ", ".qtakes "):
+                     ".section-h", ".checkin ", ".vibes ", ".lighter ", ".qtakes ", ".dateline "):
         pattern = r"(?<![\w-])" + re.escape(selector.rstrip(" {")) + r"[\s{]"
         assert not re.search(pattern, inline), (
             f"{selector!r} belongs to issue.css — index.html's inline style loads "
@@ -1378,12 +1378,12 @@ def test_the_stray_quote_check_reads_a_long_address_once():
     hostile = ['"' * n + "x", "'" * n + "x", "&quot;" * (n // 6) + "x", "&quot" * (n // 5) + "x",
                edition + '"' * n + "x", edition + "&quot;" * (n // 6) + "x",
                edition + "&quot;" * (n // 6) + "&quo", "&" * n, "&quot;" * (n // 6)]
-    started = time.perf_counter()
+    started = time.process_time()
     for value in hostile:
         assert _id_before_stray_quote(value) is None, value[:48]
     assert _id_before_stray_quote(edition + '"' * n) == edition
     assert _id_before_stray_quote(edition + "&quot;" * (n // 6)) == edition
-    assert time.perf_counter() - started < 1.0
+    assert time.process_time() - started < 1.0
 
 
 def test_head_on_the_archive_pages_answers_as_get_does(client):

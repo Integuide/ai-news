@@ -231,6 +231,7 @@ def test_all_system_prompts_carry_the_untrusted_guard():
         prompts.MANIFOLD_EXPLAIN_SYSTEM_PROMPT,
         prompts.VIBES_SYSTEM_PROMPT,
         prompts.AUDIO_SCRIPT_SYSTEM_PROMPT,
+        prompts.AUDIO_LISTEN_SYSTEM_PROMPT,
         prompts.FUNDING_READ_SYSTEM_PROMPT,
         prompts.FUNDING_SCOUT_SYSTEM_PROMPT,
     ):

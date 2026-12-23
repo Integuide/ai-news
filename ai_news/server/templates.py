@@ -105,8 +105,8 @@ def _safe_url(url: str | None) -> str:
 
 
 # Site-wide rule: a link that LEAVES the site opens in a new tab. A reader who
-# clicks a story out of the landing page shouldn't lose the signup form it sits
-# under; the archive matches so the two edition surfaces read the same; and
+# clicks a story out of the landing page shouldn't lose the page, signup form
+# included; the archive matches so the two edition surfaces read the same; and
 # /sources' outbound links have always advertised it with the ``↗`` glyph
 # ``.src-name::after`` appends. ``rel`` blocks the opened page's
 # ``window.opener`` access + referrer leak. Links WITHIN the publication — the
@@ -230,16 +230,35 @@ def _podcast_footer_link() -> str:
     return f' · <a href="{LISTEN_PATH}">Podcast</a>' if config.AUDIO_PUBLIC else ""
 
 
-# index.html is a static file with its own copy of the footer: the podcast
-# link goes in at this marker, once the audio edition is public.
+def top_nav(active: str = "", *, home: bool = False) -> str:
+    """The links of the bar under the nameplate, the same on every page
+    (the maintainer's list, 2026-12-23). ``active`` is the key of the page's
+    own link. The home page needs no link to itself, and its Subscribe goes
+    to the box further down it. ``.dateline`` in issue.css lays them out."""
+    links = [("home", "/", "Home"), ("sources", "/sources", "Sources"), ("archive", "/archive", "Archive"),
+             ("podcast", LISTEN_PATH, "Podcast"), ("code", OPEN_SOURCE_URL, "Code"),
+             ("releases", RELEASES_PATH, "AI Releases"), ("funding", FUNDING_PATH, "Funding & Fellowships"),
+             ("subscribe", "#subscribe" if home else SUBSCRIBE_HREF, "Subscribe")]
+    skip = {"home"} if home else set()
+    if not config.AUDIO_PUBLIC:
+        skip.add("podcast")
+    return '\n      <span class="dot">◆</span>\n      '.join(
+        f'<a href="{_esc(href)}"' + (_NEW_TAB if key == "code" else "")
+        + (' class="active"' if key == active else "") + f'>{_esc(label)}</a>'
+        for key, href, label in links if key not in skip)
+
+
+# index.html is a static file: the bar's links go in at the first marker, and
+# its own footer's podcast link at the second, once the audio edition is public.
+HOME_NAV_SLOT = "<!-- top nav -->"
 HOME_PODCAST_SLOT = "<!-- podcast link -->"
 
 
-def fill_home_podcast_link(page: str) -> str:
-    """index.html with its footer's podcast link (or without, until public)."""
+def fill_home_links(page: str) -> str:
+    """index.html with its top bar, and its footer's podcast link (or without, until public)."""
     link = (f' <span class="dot">·</span> <a href="{LISTEN_PATH}">Podcast</a>'
             if config.AUDIO_PUBLIC else "")
-    return page.replace(HOME_PODCAST_SLOT, link)
+    return page.replace(HOME_NAV_SLOT, top_nav(home=True)).replace(HOME_PODCAST_SLOT, link)
 
 
 def audio_player(audio) -> str:
@@ -506,10 +525,6 @@ def page_shell(
     ``published`` (an ISO 8601 instant) is for an edition page: a dated piece,
     not a site section."""
 
-    def nav_link(href: str, label: str, key: str) -> str:
-        cls = ' class="active"' if key == active else ""
-        return f'<a href="{href}"{cls}>{label}</a>'
-
     desc_tag = f'<meta name="description" content="{_esc(description)}">' if description else ""
     canonical_tag = (
         f'<link rel="canonical" href="{_esc(canonical)}">\n'
@@ -563,13 +578,7 @@ def page_shell(
     <a class="nameplate" href="/">Integuide <span class="amp">AI</span> News</a>
     <hr class="rule thick">
     <nav class="dateline">
-      {nav_link("/", "Home", "home")}
-      <span class="dot">◆</span>
-      {nav_link("/sources", "Sources", "sources")}
-      <span class="dot">◆</span>
-      {nav_link("/archive", "Archive", "archive")}
-      <span class="dot">◆</span>
-      {nav_link(SUBSCRIBE_HREF, "Subscribe", "subscribe")}
+      {top_nav(active)}
     </nav>
     <hr class="rule hair">
   </header>

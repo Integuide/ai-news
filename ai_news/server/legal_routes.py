@@ -67,7 +67,7 @@ router = APIRouter()
 
 # Each page's "Last updated" line; bump a page's own date with any change of
 # substance to it (one shared date made /privacy claim the terms' changes).
-PRIVACY_UPDATED = "16 December 2026"
+PRIVACY_UPDATED = "23 December 2026"
 TERMS_UPDATED = "27 November 2026"
 CONTACT = "admin@integuide.com"
 
@@ -221,7 +221,10 @@ company hosting that model are sent the comment's text (and, for a reader who
 isn't a subscriber, the name they chose), but not who wrote it.</li>
 <li><strong>ElevenLabs</strong> turns each edition into the speech of our
 podcast, so it is sent the edition's text, including the posts we quote and
-their authors' names. It is sent nothing about subscribers or listeners.</li>
+their authors' names. It is sent nothing about subscribers or listeners.
+Afterwards, <strong>OpenRouter</strong> and <strong>Google</strong> are sent
+the finished episode and its script, so that Google's AI model can listen for
+mistakes in the reading.</li>
 </ul>
 <p>We don't sell personal information or share it with advertisers. We would
 disclose it only if the law required us to.</p>

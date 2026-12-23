@@ -68,14 +68,7 @@ a { color: var(--accent); text-decoration: none; }
   letter-spacing: .02em; color: var(--ink); margin: 0; padding: 11px 0 12px; line-height: 1; text-decoration: none;
 }
 .nameplate .amp { color: var(--accent); font-style: italic; font-weight: 500; }
-.dateline {
-  display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap;
-  font-family: var(--mono); font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase;
-  color: var(--muted); padding: 8px 0;
-}
-.dateline a { color: var(--muted); text-decoration: none; }
-.dateline a:hover, .dateline a.active { color: var(--accent); }
-.dateline .dot { color: var(--accent); }
+/* .dateline, the bar of links under it, is in issue.css: index.html has it too. */
 
 /* --- Headings ------------------------------------------------------------- */
 

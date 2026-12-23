@@ -292,10 +292,8 @@ async def test_the_page_is_an_indexable_shell_page(session, monkeypatch):
     # The lede says what the figures are and that many lines have none.
     assert "Artificial Analysis Intelligence Index (AA Index)" in html
     assert "per million tokens" in html and "launch day" in html and "had none" in html
-    # No fifth nav item (four wrap on a phone already): it sits under Archive.
     nav = html[html.index('<nav class="dateline">'):html.index("</nav>")]
-    assert nav.count("<a ") == 4 and "/releases" not in nav
-    assert '<a href="/archive" class="active">Archive</a>' in nav
+    assert '<a href="/releases" class="active">AI Releases</a>' in nav
     # A visitor from search is told what this is, as on the archive index.
     assert html.count(templates.subscribe_pitch()) == 1
 
@@ -399,8 +397,7 @@ def test_the_archive_index_links_the_timeline():
 
 
 def test_every_page_footer_links_the_timeline():
-    """Both footers (the shell's and the landing page's own) carry the link, so
-    the page is one click from anywhere without a fifth nav item."""
+    """Both footers (the shell's and the landing page's own) carry the link, as the top bar does."""
     shell = templates.page_shell("T", "<p>x</p>")
     index_html = Path(STATIC_DIR, "index.html").read_text(encoding="utf-8")
     for page in (shell, index_html):

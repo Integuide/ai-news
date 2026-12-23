@@ -282,15 +282,14 @@ def test_the_manifund_page_is_read_and_a_page_with_no_text_is_too_short():
 def test_a_page_of_unclosed_tags_parses_in_well_under_a_second():
     """The regexes this replaced took 349 s on 512 KB of unclosed <a>."""
     import time as _time
-    # About 0.1-0.8 s each alone on this box, and near 2 s inside the full
-    # suite on a loaded box (2026-12-09: 1.85 s failed a 1.0 s bound twice).
-    # 10 s still catches the 349 s regression by a factor of 35.
+    # About 0.4-2 s of CPU each. 10 s still catches the 349 s regression by a
+    # factor of 35.
     for raw, bound in (("<a>" * (512 * 1024 // 3), 10.0),
                        ("<a href='https://o.example/x'>t" * (512 * 1024 // 31), 10.0),
                        ("<div><p>" * (512 * 1024 // 8), 10.0), ("<" * (512 * 1024), 10.0)):
-        started = _time.monotonic()
+        started = _time.process_time()
         step.read_page(raw, "https://o.example/")
-        assert _time.monotonic() - started < bound
+        assert _time.process_time() - started < bound
 
 
 # The final review round's four inputs: a browser shows no date in any of
@@ -1730,28 +1729,36 @@ class _SlowRepair(_Reader):
     def __init__(self, delay):
         super().__init__()
         self.delay = delay
+        self.answered_at = None
 
     async def read_funding_page(self, url, page_text, links, open_rows, today, *,
                                 repair=None):
         import asyncio
+        import time
         if repair is not None:
             await asyncio.sleep(self.delay)
-        return await super().read_funding_page(url, page_text, links, open_rows, today,
-                                               repair=repair)
+        answer = await super().read_funding_page(url, page_text, links, open_rows, today,
+                                                 repair=repair)
+        self.answered_at = self.answered_at or time.monotonic()
+        return answer
 
 
 async def test_a_repair_cut_by_the_budget_keeps_the_first_refusal(
         session, web, knobs, monkeypatch):
     """The step's time runs out inside the repair turn: the page records its
     first refusal (one attempt), it isn't rolled back to pending, and the step
-    stops."""
-    monkeypatch.setattr(step, "STEP_TIME_BUDGET_S", 0.3)
+    stops. Its last second starts with the first answer, not with the step, or
+    a slow machine could spend it before there is anything to repair."""
+    import time
+
+    monkeypatch.setattr(step._Run, "left", lambda run: (
+        60.0 if reader.answered_at is None else reader.answered_at + 1.0 - time.monotonic()))
     web.pages[_SIMONS] = _page("Simons Institute Resolution Postdoctoral Fellowships")
     # Fetched first, so read first (leads with one fetch time go in id order).
     await _item(session, _SIMONS, "Call for Resolution postdoctoral fellowships",
                 hours_ago=3)
     await _item(session, "https://o.example/next", "A fellowship opens")
-    reader = _SlowRepair(5)
+    reader = _SlowRepair(30)
     reader.answers[_SIMONS] = _answer("Resolution Postdoctoral Fellowships", funder=_LONG_FUNDER)
     reader.repaired[_SIMONS] = _answer("Resolution Postdoctoral Fellowships", funder="Simons")
     res = await _run(session, reader)
