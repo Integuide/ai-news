@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timezone
-from html import unescape
 from time import struct_time
 from typing import TYPE_CHECKING
 
@@ -25,6 +24,7 @@ from ai_news.sources.base import (
     get_with_retry,
     source_adapter,
     strip_html,
+    unescape,
 )
 
 if TYPE_CHECKING:

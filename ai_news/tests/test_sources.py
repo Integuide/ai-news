@@ -66,13 +66,13 @@ def test_parse_feed_unescapes_entities():
     in a title must survive (no tag-stripping on titles)."""
     feed = b"""<?xml version="1.0"?>
 <rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>F</title>
-<item><title>Alignment&amp;nbsp;faking in the &lt;thinking&gt; block</title>
+<item><title>Alignment&amp;nbsp;faking in the &lt;thinking&gt; block&amp;#%s;</title>
 <link>https://e.com/a</link>
 <dc:creator>Alana Friedman&amp;nbsp;and&amp;nbsp;Rob Bensinger</dc:creator></item>
 <item><title>T2</title><link>https://e.com/b</link><dc:creator></dc:creator></item>
-</channel></rss>"""
+</channel></rss>""" % (b"9" * 5000)  # a character number html.unescape raises on
     items = parse_feed(feed, "feed")
-    assert items[0].title == "Alignment faking in the <thinking> block"
+    assert items[0].title == "Alignment faking in the <thinking> block\ufffd"
     assert items[0].author == "Alana Friedman and Rob Bensinger"
     assert items[1].author is None
 

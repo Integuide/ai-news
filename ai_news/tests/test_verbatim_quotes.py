@@ -11,14 +11,17 @@ quote an unstamped X pick.
 
 from __future__ import annotations
 
+import signal
 from datetime import date, datetime, timezone
 
+import pytest
 from sqlalchemy import select
 
 from ai_news.llm.provider import AssembledItem, AssembleResult, StubProvider
 from ai_news.models import Item, ItemStatus, Source, SourceCursor
 from ai_news.pipeline.assemble import _attach_quick_takes, assemble_issue, card_quotable
 from ai_news.pipeline.itemops import (
+    _PAGE_FETCH_MAX_BYTES,
     PAGE_VERBATIM_KEY,
     VERBATIM_QUOTE_KEY,
     _page_quote_text,
@@ -967,6 +970,38 @@ def test_page_quote_text_degrades_safely_on_malformed_markup():
     assert _page_quote_text(truncated) == ("", "")
 
 
+_OG = '<meta property="og:description" content="%s">'
+
+
+@pytest.mark.parametrize("page", [
+    "<meta " * _PAGE_FETCH_MAX_BYTES,
+    "<title " * _PAGE_FETCH_MAX_BYTES,
+    "<title>" * _PAGE_FETCH_MAX_BYTES,
+    "<title " * (_PAGE_FETCH_MAX_BYTES // 7 - 2) + "</title>",
+    "<meta " + "a" * (_PAGE_FETCH_MAX_BYTES - 7) + ">",
+    "<meta a" + " " * (_PAGE_FETCH_MAX_BYTES - 8) + ">",
+    _OG % ("<" * (_PAGE_FETCH_MAX_BYTES - len(_OG))),
+    _OG % ("<>" * (_PAGE_FETCH_MAX_BYTES // 2 - len(_OG))),
+], ids=["open metas", "open titles", "unended titles", "one title end", "one long name",
+        "one long gap", "open tags in the text", "empty tags in the text"])
+def test_the_page_reader_takes_time_in_step_with_the_pages_length(page):
+    """The reader runs inside the event loop, so a page that is slow to read
+    holds the whole run, and no timeout can stop it. A plain search reads the
+    first five and the seventh to their end again from every tag or letter.
+    Counted in this process's own CPU time, so a busy machine can't fail it."""
+    def give_up(*_):
+        raise AssertionError("still reading after 5 s of CPU")
+
+    before = signal.signal(signal.SIGVTALRM, give_up)
+    signal.setitimer(signal.ITIMER_VIRTUAL, 5)
+    try:
+        title, description = _page_quote_text(page[:_PAGE_FETCH_MAX_BYTES], title_fallback=True)
+    finally:
+        signal.setitimer(signal.ITIMER_VIRTUAL, 0)
+        signal.signal(signal.SIGVTALRM, before)
+    assert title == "" and len(description) <= 1201
+
+
 def test_page_quote_text_drops_headline_restating_description():
     """A 'description' that merely restates the headline is site chrome —
     checked in the repair loop, asserted here at the unit seam it feeds."""
@@ -1378,6 +1413,81 @@ async def test_fetch_page_html_follows_public_redirects_and_caps_body(monkeypatc
     assert description == "The dek the publication actually wrote for this essay."
 
 
+async def test_no_linked_page_stops_the_others_or_the_run(session, monkeypatch, public_dns):
+    """Whatever one page answers, assembly goes on: the others are quoted, and
+    what is stored is text the database takes."""
+    import signal
+    import zlib
+
+    import httpx
+
+    def gz(data, times=1):
+        for _ in range(times):
+            c = zlib.compressobj(9, zlib.DEFLATED, 31)
+            data = c.compress(data) + c.flush()
+        return data
+
+    def page(dek):
+        return f'<meta property="og:description" content="{dek}">'.encode()
+
+    html = "text/html; charset="
+    answers = {  # host: (content-type, content-encoding, body, the summary it leaves)
+        "plain": (html + "utf-8", "", page("Ordinary words, 中文, café 🙂"), "Ordinary words, 中文, café 🙂"),
+        "packed": (html + "utf-8", "gzip", gz(page("Ordinary words, packed")), "Ordinary words, packed"),
+        "latin": (html + "iso-8859-1", "", page("Café").decode().encode("latin-1"), "Café"),
+        "number": (html + "utf-8", "", page("An odd &#" + "9" * 5000 + "; mark"), "An odd \ufffd mark"),
+        "nul": (html + "utf-8", "", page("A stray\0 mark"), "A stray mark"),
+        "half": (html + "utf-7", "", page("Half +2AA-a pair"), "Half a pair"),
+        "twice": (html + "utf-8", "gzip, gzip", gz(page("Never read"), 2), None),
+        "slow": (html + "punycode", "", b"a" * (512 * 1024), None),
+        "bug": (html + "utf-8", "", page("Our own reader fails on this"), None),
+    }
+    from ai_news.anomalies import drain_anomalies
+    from ai_news.pipeline import itemops
+
+    drain_anomalies()
+
+    def read(html, **kw):
+        if "Our own reader" in html:
+            raise ZeroDivisionError
+        return _page_quote_text(html, **kw)
+
+    monkeypatch.setattr(itemops, "_page_quote_text", read)
+
+    def answer(request):
+        assert request.headers["accept-encoding"] == "gzip, deflate"  # what read_capped reads
+        kind, coding, body, _ = answers[request.headers["host"].split(".")[0]]
+
+        async def sent():
+            yield body
+        return httpx.Response(200, headers={"content-type": kind, "content-encoding": coding}, content=sent())
+
+    _page_transport(monkeypatch, answer)
+    src = await _add_source(session, key="hn", type_="hackernews")
+    items = {name: _hn_item(src, url=f"https://{name}.example/story") for name in answers}
+    session.add_all(items.values())
+    await session.flush()
+
+    class TooSlow(BaseException):
+        """Not an Exception: those are what one page may raise and pass."""
+
+    def too_slow(*_):
+        raise TooSlow("5 seconds of processor time on nine small pages")
+
+    before = signal.signal(signal.SIGVTALRM, too_slow)
+    signal.setitimer(signal.ITIMER_VIRTUAL, 5)
+    try:
+        unquotable = await ensure_verbatim_quotes(session, list(items.values()))
+    finally:
+        signal.setitimer(signal.ITIMER_VIRTUAL, 0)
+        signal.signal(signal.SIGVTALRM, before)
+    left = {name: item.summary if has_verbatim_quote(item) else None for name, item in items.items()}
+    assert left == {name: summary for name, (*_, summary) in answers.items()}
+    assert unquotable == {str(items[name].id) for name in ("twice", "slow", "bug")}
+    # A page we can't read is an ordinary morning; our own reader failing isn't.
+    assert [(n["stage"], n["count"]) for n in drain_anomalies()] == [("quick-takes", 1)]
+
+
 async def test_news_candidates_see_repaired_text(session, monkeypatch):
     """Advisory routing puts an above-threshold flagged HN item in both pools
     (same rows) — the repair runs BEFORE the candidate snapshots, so the
@@ -1568,6 +1678,32 @@ async def test_fetch_page_metadata_uses_the_title_element(monkeypatch):
     monkeypatch.setattr(itemops, "_fetch_page_html", fake_html)
     assert await itemops.fetch_page_metadata("https://example.org/a") == \
         ("The real headline here", "")
+
+
+async def test_our_own_readers_failure_on_a_reply_link_is_noted(monkeypatch, caplog):
+    """A page we can't fetch is ordinary; our own reader failing on one is not."""
+    from ai_news.anomalies import drain_anomalies
+    from ai_news.pipeline import itemops
+
+    async def unread(url):
+        raise httpx.ConnectError("down")
+
+    async def fetched(url):
+        return "<html></html>"
+
+    def broken(html, **kw):
+        raise ZeroDivisionError
+
+    drain_anomalies()
+    monkeypatch.setattr(itemops, "_fetch_page_html", unread)
+    assert await itemops.fetch_page_metadata("https://example.org/a") == ("", "")
+    assert drain_anomalies() == []
+
+    monkeypatch.setattr(itemops, "_fetch_page_html", fetched)
+    monkeypatch.setattr(itemops, "_page_quote_text", broken)
+    assert await itemops.fetch_page_metadata("https://example.org/a") == ("", "")
+    assert [(n["stage"], n["count"]) for n in drain_anomalies()] == [("revise", 1)]
+    assert any(r.exc_info and r.exc_info[0] is ZeroDivisionError for r in caplog.records)
 
 
 # --- card_quotable: one verdict for the pool line AND the attach guard ----------

@@ -84,6 +84,21 @@ async def test_ingest_persists_and_dedups(session, fake_adapter):
     assert len(total) == 3
 
 
+async def test_one_odd_character_costs_no_ingest(session, fake_adapter):
+    """The database refuses a NUL and half a surrogate pair, and one flush
+    writes every source's rows."""
+    await _add_fake_source(session)
+    odd = "a\x00b\ud800c"
+    fake_adapter.items = [
+        RawItem(url=f"http://x/{odd}", title=odd, summary=odd, author=odd, external_id=odd, source_label=odd),
+        RawItem(url="http://x/2", title="Safety eval 🙂"),
+    ]
+    first, second = await ingest(session)
+    assert first.url == "http://x/abc"
+    assert {first.title, first.summary, first.author, first.external_id, first.source_label} == {"abc"}
+    assert second.title == "Safety eval 🙂"
+
+
 async def test_ingest_persists_engagement_numbers_only(session, fake_adapter):
     """Adapter engagement survives to Item.engagement — but numbers only:
     strings/bools/junk from a feed must never pass (the values render UNFENCED

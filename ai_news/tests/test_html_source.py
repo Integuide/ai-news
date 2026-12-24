@@ -630,6 +630,16 @@ def test_parse_index_title_span_upgrades_a_button_only_card():
     assert it.title == "The real headline"
 
 
+def test_an_upgraded_title_is_storable_too():
+    """The upgrade sets a built item's fields, past RawItem's own cleaning."""
+    html = '''
+    <a href="/news/post">Read more</a>
+    <a href="/news/post"><h3>The real\0 headline</h3><p>Its\0 dek.</p></a>
+    '''
+    (it,) = parse_index(html, base_url=BASE, link_pattern=NEWS_PAT)
+    assert (it.title, it.summary) == ("The real headline", "Its dek.")
+
+
 def test_parse_index_reads_unquoted_href_attributes():
     """institute.deepmind.com (the maintainer's 2026-09-17 ask, seeded by the
     2026-09-18 retro) serves a minified index whose ``href=`` values carry no

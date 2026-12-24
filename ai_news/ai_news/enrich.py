@@ -45,6 +45,7 @@ from ai_news import config
 from ai_news.models import Item, ItemStatus
 from ai_news.sources.base import to_utc
 from ai_news.sources.lesswrong_shortform import take_text
+from ai_news.storable import storable_json
 
 logger = logging.getLogger(__name__)
 
@@ -179,7 +180,7 @@ async def fetch_lw_comment_texts(urls: list[str]) -> dict[str, dict]:
                     try:
                         resp = await client.post(endpoint, json={"query": query})
                         resp.raise_for_status()
-                        result = ((((resp.json() or {}).get("data") or {})
+                        result = (((storable_json(resp.json() or {}).get("data") or {})
                                    .get("comment") or {}).get("result") or {})
                     except Exception as exc:
                         logger.info("LW comment-text fetch failed for %s: %s", url, exc)

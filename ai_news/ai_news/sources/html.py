@@ -59,6 +59,7 @@ from ai_news.sources.base import (
     source_adapter,
     strip_html,
 )
+from ai_news.storable import storable
 
 if TYPE_CHECKING:
     from ai_news.models import Source
@@ -284,6 +285,8 @@ def parse_index(
     """
     if isinstance(content, bytes):
         content = content.decode("utf-8", errors="replace")
+    # Here, not only in RawItem: a title upgrade below sets a built item's fields.
+    content = storable(content)
 
     pattern = re.compile(link_pattern) if link_pattern else None
     base_host = urlparse(base_url).netloc

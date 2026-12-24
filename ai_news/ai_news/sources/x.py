@@ -49,6 +49,7 @@ from ai_news.sources.base import (
     strip_tracking_params,
     to_utc,
 )
+from ai_news.storable import storable_json
 
 if TYPE_CHECKING:
     from ai_news.models import Source
@@ -850,7 +851,7 @@ async def _fetch_self_thread(
             "max_results": 100,
         },
     )
-    tweets = resp.json().get("data") or []
+    tweets = storable_json(resp.json()).get("data") or []
     returned = len(tweets)
     tweets = [tw for tw in tweets if str(tw.get("id")) != root_id and tw.get("text")]
     # search/recent returns newest-first; a thread reads oldest-first.
@@ -896,7 +897,8 @@ async def _lookup_statuses(client: httpx.AsyncClient, ids: list[str]) -> dict:
     except Exception as exc:
         _note_x_failure(exc)
         raise
-    return resp.json()
+    # Stored without passing RawItem, which cleans the timeline's posts.
+    return storable_json(resp.json())
 
 
 async def fetch_status_contexts(

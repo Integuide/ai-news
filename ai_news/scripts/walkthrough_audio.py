@@ -76,8 +76,8 @@ def block(text: str, indent: str = "    ") -> None:
 
 # --- the seeded edition ---------------------------------------------------------
 
-QUOTE = ("@basedjensen Data filtering alone is insufficient for open-weight safety [1, 2]. "
-         "Attackers can still fine-tune on relevant data, or 10 billion [virtual scientists] "
+QUOTE = ("@some_shopper A strong lock is not enough for a corner shop [1, 2]. "
+         "Thieves can still climb in at the back, or 10 billion [very small ants] "
          "can. See https://example.org/paper for the details.")
 
 
@@ -93,10 +93,11 @@ async def seed() -> None:
                        "kind": "open weights", "note": "tops the open-weights index",
                        "aa_score": "AA 61", "cost": "$0.40 / $2 / $8 per MTok"}],
             quick_takes=[
-                {"title": "t", "url": "https://x.com/_NathanCalvin/status/1", "quote": QUOTE,
-                 "blurb": "His own paper painted too rosy a picture.", "author": "@_NathanCalvin"},
+                {"title": "t", "url": "https://x.com/_RobWeaver/status/1", "quote": QUOTE,
+                 "blurb": "His own paper painted too rosy a picture.", "author": "@_RobWeaver",
+                 "author_name": "Rob Weaver"},
                 {"title": "t", "url": "https://www.lesswrong.com/posts/q2", "author": "Mara Lindqvist",
-                 "quote": "We study subliminal learning in METR-style setups.", "blurb": ""}],
+                 "quote": "We study tea rounds in METR-style setups.", "blurb": ""}],
             icymi=[{"title": "An older paper", "url": "https://arxiv.org/abs/2602.01234",
                     "blurb": "Cited by today's lead.", "author": "Grace", "published": "February 2026"}],
             checkins=[{"kind": "30d", "label": "30 Days On", "target_run_date": "2026-10-21",
@@ -111,8 +112,8 @@ async def seed() -> None:
         await s.flush()
         s.add_all([
             Item(url="https://www.lesswrong.com/posts/abc", title="Monitors need alignment checks",
-                 author="Fabien Roger", status=ItemStatus.INCLUDED, issue_id=issue.id, position=0,
-                 recommended=True, blurb="Roger argues monitors fail for alignment reasons, "
+                 author="Felix Rowan", status=ItemStatus.INCLUDED, issue_id=issue.id, position=0,
+                 recommended=True, blurb="Rowan argues monitors fail for alignment reasons, "
                  "not weakness, in 98.6% of the cases he reviewed."),
             Item(url="javascript:alert(1)", title="A story whose stored link is unsafe",
                  source_label="Example Org", status=ItemStatus.INCLUDED, issue_id=issue.id,
@@ -200,7 +201,7 @@ async def part2(digest):
     bad = sm.stub_script(digest)
     bad.segments = [s for s in bad.segments if s.ref != "s1"]
     quote = next(s for s in bad.segments if s.role == "quote")
-    quote.text = "Filtering is not enough to make open models safe."
+    quote.text = "A strong lock alone will not protect a corner shop."
     bad.segments[0].text = "[warmly] " + bad.segments[0].text + " More at https://example.org."
     rep = sm.validate(bad, digest)
     block(prompts.AUDIO_SCRIPT_REPAIR_PROMPT.replace("{report}", rep.render()))

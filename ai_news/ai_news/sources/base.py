@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import html
 import logging
 import re
 from abc import ABC, abstractmethod
@@ -22,6 +23,7 @@ from urllib.parse import urljoin, urlparse
 import httpx
 
 from ai_news import config
+from ai_news.storable import storable
 
 if TYPE_CHECKING:  # avoid import cycle at runtime
     from ai_news.models import Source
@@ -242,6 +244,10 @@ class RawItem:
     raw: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        for name in ("url", "title", "external_id", "author", "source_label", "summary"):
+            value = getattr(self, name)
+            if isinstance(value, str):
+                setattr(self, name, storable(value))
         self.url = (self.url or "").strip()
         self.title = (self.title or "").strip()
 
@@ -342,6 +348,25 @@ def to_utc(dt: datetime | None) -> datetime | None:
     return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+def through_last_tag(text: str) -> str:
+    """``text`` up to its last ``>``: all of it that can hold a whole tag.
+
+    A pattern like ``<[^>]+>`` reads to the end of the text from every ``<``
+    that nothing closes, so a page of open tags costs the square of its
+    length. Searched in this part alone, each ``<`` finds its ``>``."""
+    return text[: text.rfind(">") + 1]
+
+
+# A character written as a number this long is no character.
+_HUGE_CHARREF_RE = re.compile(r"&#[0-9]{4000,};?")
+
+
+def unescape(text: str) -> str:
+    """``html.unescape``, for text from outside: that one raises ``ValueError``
+    on a number past Python's 4,300-digit limit."""
+    return html.unescape(_HUGE_CHARREF_RE.sub("\ufffd", text))
+
+
 def strip_html(text: str | None, *, max_len: int | None = 1200) -> str:
     """Crude HTML→text for feed summaries (no bs4 dependency).
 
@@ -350,10 +375,9 @@ def strip_html(text: str | None, *, max_len: int | None = 1200) -> str:
     ``TypeError`` and crash the calling adapter."""
     if not isinstance(text, str) or not text:
         return ""
-    import html as _html
-
-    text = _TAG_RE.sub(" ", text)
-    text = _html.unescape(text)
+    tags = through_last_tag(text)
+    text = _TAG_RE.sub(" ", tags) + text[len(tags):]
+    text = unescape(text)
     text = _WS_RE.sub(" ", text).strip()
     if max_len and len(text) > max_len:
         text = text[:max_len].rsplit(" ", 1)[0] + "…"

@@ -94,9 +94,9 @@ async def _edition(session, **over) -> Issue:
     session.add_all([
         Item(url=f"https://www.lesswrong.com/posts/{issue.run_date:%m%d}",
              title="Monitors need alignment checks",
-             author="Fabien Roger", status=ItemStatus.INCLUDED, issue_id=issue.id, position=0,
-             recommended=True, blurb="Roger argues monitors fail for alignment reasons in 98.6% "
-             "of cases.", blurb_spans=[{"t": "Roger argues "}, {"t": "monitors fail", "u":
+             author="Felix Rowan", status=ItemStatus.INCLUDED, issue_id=issue.id, position=0,
+             recommended=True, blurb="Rowan argues monitors fail for alignment reasons in 98.6% "
+             "of cases.", blurb_spans=[{"t": "Rowan argues "}, {"t": "monitors fail", "u":
              "https://e/inline"}, {"t": " for alignment reasons in 98.6% of cases."}]),
         Item(url=f"https://e/b/{issue.run_date:%m%d}", title="A second story",
              source_label="Example Org",
@@ -122,8 +122,8 @@ async def test_the_spoken_edition_carries_every_section_in_printed_order(session
     assert d.date == "2026-11-20" and d.archive_url.endswith(f"/archive/{d.id}")
     assert [s.ref for s in d.stories] == ["s1", "s2"]
     lead = d.stories[0]
-    assert lead.recommended and lead.source == "Fabien Roger via LessWrong"
-    assert lead.blurb.startswith("Roger argues monitors fail")  # plain words, no markup
+    assert lead.recommended and lead.source == "Felix Rowan via LessWrong"
+    assert lead.blurb.startswith("Rowan argues monitors fail")  # plain words, no markup
     assert [(lk.text, lk.url) for lk in lead.links] == [("monitors fail", "https://e/inline")]
     assert [(r.ref, r.name, r.kind) for r in d.releases] == [("r1", "Kimi K3.1", "open weights")]
     q1, q2 = d.quick_takes
@@ -186,7 +186,7 @@ async def test_a_paraphrased_quote_or_essay_is_rejected(session):
     d = await _digest(session)
     script = sm.stub_script(d)
     q = next(s for s in script.segments if s.role == "quote")
-    q.text = "Filtering data is not enough to make open-weight models safe."
+    q.text = "A strong lock alone will not protect a corner shop."
     e = next(s for s in script.segments if s.role == "essay")
     e.text = "A paragraph the column never contained, about something else."
     errs = "\n".join(sm.validate(script, d).errors)
@@ -995,6 +995,7 @@ def _voiced(text: str, role: str = "quote") -> str:
     ("NEW SCORES: @Some_Lab leads", "NEW SCORES: @Some Lab leads"),
     ("I work @lab, with @_Jo_Bloggs", "I work @lab, with @Jo Bloggs"),
     (".@Some_Lab is right", ".@Some Lab is right"),
+    ("> .@Some_Lab agreed", ".@Some Lab agreed"),
     ("We will fix it.\n<Leaves by the window>", "We will fix it.\nLeaves by the window"),
     ("it emits <think> tokens", "it emits think tokens"),
     ("tea and/or coffee", "tea and or coffee"),
@@ -1101,13 +1102,13 @@ async def test_the_writer_is_shown_none_of_the_editions_links_and_third_party_te
     edition = json.loads(user[user.index("{"):])
     o, c = prompts._FENCE_OPEN, prompts._FENCE_CLOSE
     assert edition["stories"][0]["title"] == f"{o}Monitors need alignment checks{c}"
-    assert edition["stories"][0]["source"] == f"{o}Fabien Roger via LessWrong{c}"
+    assert edition["stories"][0]["source"] == f"{o}Felix Rowan via LessWrong{c}"
     assert edition["quick_takes"][0]["quote"] == f"{o}{QUOTE}{c}"
     assert edition["quick_takes"][0]["author"] == f"{o}Rob Weaver{c}"
     assert edition["releases"][0]["name"] == f"{o}Kimi K3.1{c}"
     assert edition["checkins"][0]["significant"][0]["title"] == f"{o}A story then{c}"
     # Our own editor's prose is not third-party text.
-    assert edition["stories"][0]["blurb"].startswith("Roger argues")
+    assert edition["stories"][0]["blurb"].startswith("Rowan argues")
     assert edition["checkins"][1]["label"] == "Six Months On"
     assert edition["vibes"]["paragraphs"][1] == "The second paragraph."
     assert "corrections" not in edition  # an uncorrected edition names no such block
@@ -1254,6 +1255,8 @@ def test_every_voice_a_pool_names_is_a_configured_role():
 def test_pronunciations_replace_whole_words_only():
     p = {"METR": "meter", "LessWrong": "Less Wrong"}
     assert tts.spoken("METR and METRIC on LessWrong", p) == "meter and METRIC on Less Wrong"
+    # A model's name is mostly met with a version or a possessive after it.
+    assert tts.spoken("METR 5.2, METR’s, METR's, METR-style", p) == "meter 5.2, meter’s, meter's, meter-style"
 
 
 class _FakeEngine:
@@ -2196,9 +2199,9 @@ async def test_show_note_times_follow_the_piece_not_its_chapter_title(session, t
     take the lead's chapter."""
     d = await _digest(session, quick_takes=[
         {"title": "t", "url": "https://x.com/a/status/1", "quote": "The first post.",
-         "author": "Zvi Mowshowitz"},
+         "author": "Zed Marlowe"},
         {"title": "t", "url": "https://x.com/a/status/2", "quote": "The second post.",
-         "author": "Zvi Mowshowitz"}])
+         "author": "Zed Marlowe"}])
     script = sm.stub_script(d)
     script.segments[0].ref = "s1"  # the model put the lead's ref on the intro
     assert sm.validate(script, d).ok
@@ -2209,7 +2212,7 @@ async def test_show_note_times_follow_the_piece_not_its_chapter_title(session, t
     by_ref = {c.ref: c for c in chapters}
     assert chapters[0].title == "Intro and headlines" and chapters[0].ref is None
     assert by_ref["s1"].title == "Monitors need alignment checks" and by_ref["s1"].start > 0
-    assert by_ref["q1"].title == by_ref["q2"].title == "Quick take: Zvi Mowshowitz"
+    assert by_ref["q1"].title == by_ref["q2"].title == "Quick take: Zed Marlowe"
     assert by_ref["q1"].start < by_ref["q2"].start
     notes = assemble.show_notes(d, chapters)
     first, second = (f"({assemble._hms(by_ref[r].start)}) " for r in ("q1", "q2"))

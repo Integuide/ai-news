@@ -5,6 +5,8 @@ import base64
 import hashlib
 import hmac
 import json
+import tracemalloc
+import zlib
 
 import httpx
 import pytest
@@ -219,6 +221,62 @@ async def test_post_signed_reads_a_bounded_response(public_dns, webhook_capture)
     webhook_capture.respond = lambda req: httpx.Response(200, content=b"x" * (webhooks.RESPONSE_MAX_BYTES * 4))
     result = await webhooks.post_signed("https://hooks.example.com/cb", {}, secret=SECRET, msg_id="m")
     assert len(result.body) == webhooks.RESPONSE_MAX_BYTES
+
+
+def _gz(data: bytes) -> bytes:
+    c = zlib.compressobj(9, zlib.DEFLATED, 31)
+    return c.compress(data) + c.flush()
+
+
+class _Sent(httpx.AsyncByteStream):
+    """A body as it comes off the wire: httpx hasn't opened it yet."""
+
+    def __init__(self, body: bytes):
+        self.body, self.sent = body, 0
+
+    async def __aiter__(self):
+        for i in range(0, len(self.body), 4096):
+            self.sent += 4096
+            yield self.body[i:i + 4096]
+
+
+_LONG = b"x" * (32 << 20)
+
+
+@pytest.mark.parametrize("coding,sent,read", [
+    ("", b"plain", b"plain"),
+    ("gzip", _gz(b"opened"), b"opened"),
+    ("deflate", zlib.compress(b"opened"), b"opened"),
+    ("GZIP", _gz(b"y" * 70_000), b"y" * webhooks.RESPONSE_MAX_BYTES),
+    ("gzip", _gz(_LONG), b"x" * webhooks.RESPONSE_MAX_BYTES),
+    ("gzip", _gz(b"opened") + _LONG, b"opened"),
+    ("gzip", _gz(b"")[:10] + b"\0\0\0\xff\xff" * 1_000_000, b""),
+    ("identity,\tx-gzip,", _gz(b"opened"), b"opened"),
+    ("br", b"as it came", b"as it came"),
+    # Unread, and the status still stands.
+    ("gzip, gzip", _gz(_gz(_LONG)), b""),
+    ("gzip", b"not gzip at all", b""),
+], ids=["plain", "gzip", "deflate", "gzip over the cap", "32 MB in gzip", "32 MB after the gzip",
+        "gzip that opens to nothing", "one layer among other names", "an encoding we don't read",
+        "32 MB in gzip twice", "not what it says"])
+async def test_an_answer_is_opened_only_as_far_as_the_cap(
+        public_dns, webhook_capture, coding, sent, read):
+    """However it is compressed, an answer costs memory in step with the cap,
+    and is left once it can't add to what is read."""
+    stream = _Sent(sent)
+    webhook_capture.respond = lambda req: httpx.Response(
+        200, headers={"content-encoding": coding}, stream=stream)
+    tracemalloc.start()
+    try:
+        result = await webhooks.post_signed("https://hooks.example.com/cb", {}, secret=SECRET, msg_id="m")
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert result.ok and result.body == read
+    assert peak < 4 << 20
+    assert stream.sent <= 2 * webhooks.RESPONSE_MAX_BYTES
+    if sent.endswith(_LONG):
+        assert stream.sent == 4096  # left where the gzip ended
 
 
 async def test_post_signed_reports_a_timeout(public_dns, webhook_capture):

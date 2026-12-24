@@ -11,6 +11,7 @@ model-written *description* of a post as if it were the post itself.
 from __future__ import annotations
 
 import asyncio
+import codecs
 import ipaddress
 import logging
 import re
@@ -22,12 +23,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai_news import webhooks
+from ai_news.anomalies import note_anomaly
 from ai_news.llm.provider import LLMProvider, ScoreInput, _is_http_url
 from ai_news.models import EMPTY_CATEGORIES, Item, ItemStatus, Source, ITEM_AUTHOR_MAX_LEN
 from ai_news.pipeline.score import AGED_OUT_REASON
 from ai_news.private_note import without_private_note
 from ai_news.sources import x as x_source
-from ai_news.sources.base import strip_html, strip_tracking_params
+from ai_news.sources.base import strip_html, strip_tracking_params, through_last_tag
+from ai_news.storable import storable
 
 logger = logging.getLogger(__name__)
 
@@ -218,7 +221,8 @@ async def _fetch_page(url: str) -> tuple[str, str]:
         # the proxy, which resolves the name itself. (A client given its own
         # transport already ignores environment proxies; this keeps it so.)
         trust_env=False,
-        headers={"User-Agent": _PAGE_USER_AGENT},
+        # httpx asks for every encoding it has a package for; read_capped reads these.
+        headers={"User-Agent": _PAGE_USER_AGENT, "Accept-Encoding": "gzip, deflate"},
     ) as client:
         for _ in range(_PAGE_FETCH_MAX_REDIRECTS + 1):
             async with client.stream("GET", url) as resp:
@@ -229,16 +233,13 @@ async def _fetch_page(url: str) -> tuple[str, str]:
                     url = str(httpx.URL(url).join(location))
                     continue
                 resp.raise_for_status()
-                chunks: list[bytes] = []
-                total = 0
-                async for chunk in resp.aiter_bytes():
-                    chunks.append(chunk)
-                    total += len(chunk)
-                    if total >= _PAGE_FETCH_MAX_BYTES:
-                        break
-                return b"".join(chunks)[:_PAGE_FETCH_MAX_BYTES].decode(
-                    resp.encoding or "utf-8", errors="replace"
-                ), url
+                body = await webhooks.read_capped(resp, _PAGE_FETCH_MAX_BYTES)
+                charset = resp.encoding or "utf-8"
+                if codecs.lookup(charset).name == "punycode":
+                    # Not a page's charset, and the one decoder in Python whose
+                    # time grows with the square of the text's length.
+                    charset = "utf-8"
+                return storable(body.decode(charset, errors="replace")), url
     raise ValueError("too many redirects")
 
 
@@ -423,11 +424,14 @@ def strip_hn_traction(item, text: str) -> str:
 
 
 _META_TAG_RE = re.compile(r"<meta\b[^>]*>", re.IGNORECASE)
-_META_ATTR_RE = re.compile(r"""([\w:-]+)\s*=\s*("([^"]*)"|'([^']*)')""")
+# The name is tried from its first character only: tried again from each later
+# one, a tag holding one very long word costs the square of its length.
+_META_ATTR_RE = re.compile(r"""(?<![\w:-])([\w:-]+)\s*=\s*("([^"]*)"|'([^']*)')""")
 _DESCRIPTION_KEYS = ("og:description", "twitter:description", "description")
 _TITLE_KEYS = ("og:title", "twitter:title")
 
 
+_TITLE_OPEN_RE = re.compile(r"<title\b", re.IGNORECASE)
 _TITLE_ELEMENT_RE = re.compile(r"<title\b[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 # " | Site", " · Site", " » Site": the site-name suffix a <title> element
 # carries; only the LAST such segment is dropped, and only when what remains
@@ -464,7 +468,9 @@ def _title_element(html: str) -> str:
     """The ``<title>`` element's text with its trailing site-name segment
     trimmed — the fallback headline when a page carries no og:title; "" for an
     interstitial's title so the row stays URL-titled and reaches an editor."""
-    m = _TITLE_ELEMENT_RE.search(html or "")
+    # Only the first <title is tried: when it has no end after it, no later one does.
+    first = _TITLE_OPEN_RE.search(html or "")
+    m = _TITLE_ELEMENT_RE.match(html, first.start()) if first else None
     if not m:
         return ""
     text = strip_html(m.group(1), max_len=None)
@@ -490,9 +496,12 @@ def _page_quote_text(html: str, *, title_fallback: bool = False) -> tuple[str, s
     caller treats no-description as no-repair. Malformed markup (unquoted
     attributes, a literal ``>`` inside a quoted value truncating the tag
     match) degrades the same safe direction: no match → no description.
+
+    Keep its patterns linear in the page's length: it runs inside the event
+    loop, where no timeout can stop it.
     """
     found: dict[str, str] = {}
-    for tag in _META_TAG_RE.findall(html or ""):
+    for tag in _META_TAG_RE.findall(through_last_tag(html or "")):
         attrs = {
             m.group(1).lower(): (m.group(3) if m.group(3) is not None else m.group(4))
             for m in _META_ATTR_RE.finditer(tag)
@@ -539,8 +548,9 @@ async def fetch_page_metadata(url: str) -> tuple[str, str]:
 
     An unreadable page (paywalled, Cloudflare-fronted, timed out) is a normal
     outcome, not a pipeline problem — it degrades to ``("", "")`` and the caller
-    falls back to the URL, exactly as the quote-repair path does. Failures are
-    logged, never anomaly-noted (the ``_fetch_page_html`` contract).
+    falls back to the URL, exactly as the quote-repair path does. A failed fetch
+    is logged, never anomaly-noted (the ``_fetch_page_html`` contract); a page
+    our own reader fails on is both, as in ``ensure_verbatim_quotes``.
     """
     if not _fetchable_page_url(url):
         return "", ""
@@ -551,8 +561,11 @@ async def fetch_page_metadata(url: str) -> tuple[str, str]:
         return "", ""
     try:
         return _page_quote_text(html, title_fallback=True)
-    except Exception:  # pragma: no cover — belt; the parser is pure regex
-        logger.info("Couldn't parse page metadata for %s", url)
+    except Exception:
+        # Our own reader's fault, whatever the page holds.
+        logger.exception("Reading the page metadata of %s failed", url)
+        note_anomaly("revise", "our reader of linked pages failed on a page linked "
+                     "in a reply, so the editor got its link without its title or text")
         return "", ""
 
 
@@ -709,16 +722,23 @@ async def ensure_verbatim_quotes(session: AsyncSession, items: list[Item]) -> se
             async with sem:
                 try:
                     html = await _fetch_page_html(it.url)
-                except Exception:
+                except Exception as exc:
                     # Expected outcome for a paywalled/Cloudflare page — the
                     # item stays unquotable. Logged here, deliberately not
                     # anomaly-noted (see _fetch_page_html).
                     logger.warning(
-                        "Couldn't fetch destination page for HN item %s (%s) "
-                        "— it stays unquotable", it.id, it.url,
+                        "Couldn't read destination page for HN item %s (%s): %s "
+                        "— it stays unquotable", it.id, it.url, type(exc).__name__,
                     )
                     return it, None, None
-                return (it, *_page_quote_text(html))
+                try:
+                    return (it, *_page_quote_text(html))
+                except Exception:
+                    # Our own reader's fault, whatever the page holds.
+                    logger.exception("Reading the page of HN item %s failed", it.id)
+                    note_anomaly("quick-takes", "our reader of linked pages failed "
+                                 "on a page, so that post can't be a Quick Take")
+                    return it, None, None
 
         for it, page_title, description in await asyncio.gather(
             *(_fetch_one(it) for it in hn_need)

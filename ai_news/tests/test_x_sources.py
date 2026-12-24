@@ -435,6 +435,28 @@ async def test_fetch_status_contexts_happy_path_with_thread(monkeypatch):
     assert "the root itself" not in block
 
 
+async def test_a_looked_up_post_is_storable(monkeypatch):
+    """Its words are stored straight from the lookup, never through RawItem."""
+    import json
+
+    from ai_news.sources.x import fetch_statuses
+
+    monkeypatch.setattr(config, "X_API_BEARER_TOKEN", "test-token", raising=False)
+    answers = {
+        "/2/tweets": {
+            "data": [{"id": "123", "author_id": "7", "conversation_id": "123", "text": "A\0 post\ud800."}],
+            "includes": {"users": [{"id": "7", "username": "researcher", "name": "Ann\0 Example"}]},
+        },
+        "/2/tweets/search/recent": {"data": [{"id": "124", "text": "And\0 more."}]},
+    }
+    _inject_transport(
+        monkeypatch, lambda r: httpx.Response(200, content=json.dumps(answers[r.url.path])))
+    url = "https://x.com/researcher/status/123"
+    ctx = (await fetch_statuses([url]))[url]
+    assert ctx.own_text() == "A post.\n\nAnd more."
+    assert ctx.name == "Ann Example"
+
+
 async def test_fetch_status_contexts_thread_403_degrades_to_root_only(monkeypatch):
     """A tier without tweets/search/recent still resolves root tweets, and the
     403 disables further thread attempts instead of repeating per tweet."""

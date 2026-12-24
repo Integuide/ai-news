@@ -24,6 +24,11 @@ def test_extract_json_plain():
     assert _extract_json("[1, 2, 3]") == [1, 2, 3]
 
 
+def test_extract_json_keeps_only_text_the_database_takes():
+    said = r'Done: {"a\u0000": ["x\u0000y", {"b": "half \ud800 pair", "n": 1}], "c": "\ud83d\ude42 \\u0000"} ok'
+    assert _extract_json(said) == {"a": ["xy", {"b": "half  pair", "n": 1}], "c": "🙂 \\u0000"}
+
+
 def test_extract_json_with_fences_and_prose():
     assert _extract_json("```json\n{\"a\": 1}\n```") == {"a": 1}
     assert _extract_json('Here you go: [{"x":1}] cheers') == [{"x": 1}]
@@ -47,6 +52,9 @@ def test_extract_json_object_with_inner_array_after_prose():
 def test_extract_json_failure():
     with pytest.raises(ValueError, match="no bracketed span at all"):
         _extract_json("no json at all")
+    for deep in (2_000, 20_000):
+        with pytest.raises(ValueError):
+            _extract_json("[" * deep + "]" * deep)
 
 
 def test_extract_json_failure_names_the_span_and_the_decode_error():
@@ -343,6 +351,7 @@ def test_strip_search_markup_removes_citation_tags():
     assert _strip_search_markup(raw) == "A lab agreed to pre-deployment evals."
     assert _strip_search_markup(None) == ""
     assert _strip_search_markup("no tags here") == "no tags here"
+    assert _strip_search_markup("no\0 tags\ud800 here") == "no tags here"  # as the database takes it
 
 
 def test_parse_revise_result_strips_citations_from_blurbs():

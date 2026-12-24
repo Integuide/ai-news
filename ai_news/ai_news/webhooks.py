@@ -39,6 +39,7 @@ import json
 import logging
 import socket
 import time
+import zlib
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -230,6 +231,37 @@ async def resolve_public_all(host: str) -> list[str]:
     return list(dict.fromkeys(str(a) for a in addrs))
 
 
+# --- reading what another server answers --------------------------------------
+
+
+async def read_capped(response: httpx.Response, cap: int) -> bytes:
+    """At most ``cap`` bytes of a streamed ``response``'s body, uncompressed.
+
+    httpx's ``aiter_bytes`` uncompresses each chunk whole before a caller can
+    count it, and a compressed chunk can hold a thousand times its size, or far
+    more when it is compressed twice. So a compressed body is opened here, only
+    as far as ``cap``, and what arrives is counted too: a body can go on after
+    its compressed part has ended, or open to nothing. gzip and deflate are
+    read, one layer of them; two raise ``ValueError``. A name we don't read is
+    passed over, so ask for no others in ``Accept-Encoding``."""
+    header = response.headers.get("content-encoding", "")
+    packed = [c for c in map(str.strip, header.lower().split(",")) if c in ("gzip", "x-gzip", "deflate")]
+    if len(packed) > 1:
+        raise ValueError("the body is compressed more than once")
+    opener = zlib.decompressobj(zlib.MAX_WBITS | 32) if packed else None  # either header
+    body, arrived = bytearray(), 0
+    # Raw whenever an encoding is named: httpx opens the ones it knows.
+    async for chunk in response.aiter_raw() if header else response.aiter_bytes():
+        arrived += len(chunk)
+        try:
+            body += opener.decompress(chunk, cap - len(body)) if opener else chunk
+        except zlib.error as exc:
+            raise ValueError("the body is not what its encoding says") from exc
+        if len(body) >= cap or arrived >= 2 * cap or (opener and opener.eof):
+            break
+    return bytes(body[:cap])
+
+
 # --- delivery -----------------------------------------------------------------
 
 
@@ -347,8 +379,6 @@ async def post_signed(
                 "Host": host,
                 "Content-Type": "application/json",
                 "User-Agent": USER_AGENT,
-                # Uncompressed only: the reply is read through a byte cap, and
-                # a compressed one could expand far past it inside one chunk.
                 "Accept-Encoding": "identity",
                 "webhook-id": msg_id,
                 "webhook-timestamp": str(timestamp),
@@ -376,14 +406,11 @@ async def post_signed(
                         if i == len(targets) - 1:
                             raise
                 try:
-                    chunks: list[bytes] = []
-                    total = 0
-                    async for chunk in response.aiter_bytes():
-                        chunks.append(chunk)
-                        total += len(chunk)
-                        if total >= RESPONSE_MAX_BYTES:
-                            break
-                    return DeliveryResult(response.status_code, b"".join(chunks)[:RESPONSE_MAX_BYTES])
+                    try:
+                        answer = await read_capped(response, RESPONSE_MAX_BYTES)
+                    except ValueError:  # unreadable: the status still stands
+                        answer = b""
+                    return DeliveryResult(response.status_code, answer)
                 finally:
                     await response.aclose()
     except (httpx.TimeoutException, TimeoutError):

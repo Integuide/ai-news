@@ -36,6 +36,7 @@ from ai_news.llm import openrouter, pricing, prompts
 from ai_news.private_note import as_private_note, with_private_note, without_private_note
 from ai_news.sources import base as sources_base
 from ai_news.sources import x as x_source
+from ai_news.storable import storable, storable_json
 
 logger = logging.getLogger(__name__)
 
@@ -1901,6 +1902,16 @@ def _last_json_span(text: str) -> tuple[object, int, int] | None:
 
 
 def _extract_json(text: str, *, want: type | None = None):
+    """The JSON value in a model's response (``_find_json``), with every string
+    in it one the database takes: a story about a NUL can be written with one.
+    Anything it can't give is a ``ValueError``, which every caller handles."""
+    try:
+        return storable_json(_find_json(text, want=want))
+    except RecursionError:
+        raise ValueError("the JSON is nested too deeply") from None
+
+
+def _find_json(text: str, *, want: type | None = None):
     """Pull a JSON value out of a model response, tolerating prose/fences.
 
     ``want`` (``dict`` or ``list``) is the container the caller needs. Without
@@ -2628,7 +2639,7 @@ def _strip_search_markup(text) -> str:
     # tri-state parsers then read it as "no opinion").
     if not isinstance(text, str):
         return ""
-    return _CITATION_TAG_RE.sub("", text).strip()
+    return _CITATION_TAG_RE.sub("", storable(text)).strip()
 
 
 def _ensure_digest_prefix(subject: str | None) -> str:

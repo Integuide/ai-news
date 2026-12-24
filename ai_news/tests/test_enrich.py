@@ -701,6 +701,21 @@ async def test_fetch_lw_comment_texts_reads_body_and_author(monkeypatch):
     assert await enrich.fetch_lw_comment_texts([_QT_URL]) == {}
 
 
+async def test_fetch_lw_comment_texts_are_storable(monkeypatch):
+    """The quote repair stores both as they come, and one flush writes them all."""
+    body = json.dumps({"data": {"comment": {"result": {
+        "user": {"displayName": "Ann\0 Example"},
+        "contents": {"plaintextMainText": "A\0 take\ud800."},
+    }}}})
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        enrich.httpx, "AsyncClient",
+        lambda **kw: real_client(transport=httpx.MockTransport(
+            lambda r: httpx.Response(200, content=body))))
+    assert await enrich.fetch_lw_comment_texts([_QT_URL]) == {
+        _QT_URL: {"text": "A take.", "author": "Ann Example"}}
+
+
 # --- the all-failed tripwire (2026-09-02) ------------------------------------
 
 

@@ -220,7 +220,7 @@ def unmarked(seg: Segment) -> str:
 # "> A line", said "greater than a line". Only before a word or a year's label
 # ("> 1977: ..."): before a quantity ("> 90%") it means what it says. (So does
 # ">half of them", which this can't tell from a quoted line.)
-_QUOTE_MARKER = re.compile(r"""^[ \t]*(?:>[ \t]*)+(?=["“‘'(*]*[^\W\d_]|@\w|\d{4}:)""", re.M)
+_QUOTE_MARKER = re.compile(r"""^[ \t]*(?:>[ \t]*)+(?=["“‘'(*]*[^\W\d_]|\.?@\w|\d{4}:)""", re.M)
 # "(2/5)" at a post's start or end, or "2/5" alone on a line, is said "two
 # fifths". It numbers a thread's posts, or is a rating or a share, and "2 of 5"
 # suits all three. Past 12 it is more likely a date, so it is left alone.
